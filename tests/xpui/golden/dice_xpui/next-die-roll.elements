@@ -1,0 +1,10 @@
+text 16,16 50x34 | Dice
+text 16,519 150x34 | Last:  d100=1
+text 16,313 134x34 | Rolled d100
+text 397,171 22x18 | d10
+text 281,283 29x18 | d100
+text 61,283 22x18 | d12
+text 173,283 22x18 | d20
+text 64,171 15x18 | d4
+text 176,171 15x18 | d6
+text 288,171 15x18 | d8

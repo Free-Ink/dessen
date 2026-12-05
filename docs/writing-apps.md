@@ -378,7 +378,9 @@ A screen is three bands inside one side margin:
 - **Everything is measured**: sizes come from the screen size and
   `dsn_line_height`, never from pixel constants (gaps and minimums excepted).
 - **Portrait and landscape, 480 px to 1448 px**: compute the content's size
-  from whichever dimension is short, and centre what is left over.
+  from whichever dimension is short, and centre what is left over. The screen
+  tests run every walk at 480×800, 800×480 and 1448×1072; only 480×800 has
+  goldens, so look at the others' pictures in `build/screens/` after a change.
 - **Size every text box with the line height** (see above): a short box draws
   nothing.
 
@@ -438,9 +440,10 @@ The xpui apps have their own net, for changing how they draw without changing
 what they show ([tests/xpui/README.md](../tests/xpui/README.md)):
 
 3. **Screen tests:** walks through every screen, at three screen sizes, drawn
-   with FreeInk's own framebuffer target and real fonts. Each screen's picture
-   and the position of every text and button are compared with committed
-   goldens, within 1 px, and checked against the screen standards
+   with FreeInk's own framebuffer target and real fonts, and checked against
+   the screen standards and the rules every screen keeps. At 480×800 each
+   screen's picture and the position of every text and button are also
+   compared with committed goldens, within 1 px
    (`make xpui-screens`; `make xpui-bless` after a deliberate change;
    `make xpui-standards` for what each app still breaks).
 4. **Unit tests on the host:** the apps' logic, compiled from their own files

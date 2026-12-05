@@ -18,6 +18,7 @@
 
 #include "../host/DesktopServices.h"
 #include "../host/Manifest.h"
+#include "../host/Snapshot.h"
 #include "../host/TraceTarget.h"
 #include "../sdk/dessen_abi.h"
 #include "DessenFreeInk.h"
@@ -499,6 +500,29 @@ int main(int argc, char** argv) {
     const int set = at("clip 20,20 100x50"), scrim = at("fill 0,0 480x800 c2 d"), none = at("clip 0,0 0x0");
     assert(set >= 0 && scrim == set + 1 && target.ops[scrim + 1] == "clip 0,0 32767x32767" && none > scrim);
     assert(target.ops.back() == "clip 0,0 32767x32767" && target.clip_.width == 32767);
+  }
+
+  // Grey hairlines: FreeInk's light gray inks even columns of even rows only,
+  // so drawtest's grey lines on row 781, column 261 and (rounded) row 793
+  // would draw nothing. Drawn through FreeInk's own framebuffer target, each
+  // shows as every other pixel, where x + y is odd, and nothing beside it;
+  // drawn over black (row 701), it replaces what was there, as a fill does.
+  {
+    Snapshot picture(480, 800);
+    target.also = &picture.target;
+    assert(host.load(mem, readApp(argv[6]), sizeof mem));
+    while (host.step(target, screen, none) == dessen::State::Running) {}
+    target.also = nullptr;
+    assert(host.state() == dessen::State::Exited && host.exitCode() == 0);
+    const auto inked = [&](int x, int y) { return !(picture.fb[y * picture.rowBytes + x / 8] & (0x80 >> (x % 8))); };
+    assert(inked(35, 25) && !inked(200, 775)); // drawtest's huge black fill, and the paper under it
+    for (int i = 0; i < 100; i++) {
+      assert(inked(150 + i, 781) == ((150 + i + 781) % 2 == 1) && !inked(150 + i, 780) && !inked(150 + i, 782));
+      assert(inked(150 + i, 793) == ((150 + i + 793) % 2 == 1) && !inked(150 + i, 792) && !inked(150 + i, 794));
+      assert(inked(150 + i, 701) == ((150 + i + 701) % 2 == 1) && inked(150 + i, 700) && inked(150 + i, 702));
+    }
+    for (int i = 0; i < 25; i++)
+      assert(inked(261, 771 + i) == ((261 + 771 + i) % 2 == 1) && !inked(260, 771 + i) && !inked(262, 771 + i));
   }
 
   // Safe area: with bezel insets the app's (0,0) moves inside them, clear

@@ -22,3 +22,4 @@ target/
 
 # Local [patch] overrides for the xpui apps (see apps/xpui/.cargo/local.toml.example).
 apps/xpui/.cargo/local.toml
+*/__pycache__/*

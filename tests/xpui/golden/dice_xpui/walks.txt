@@ -1,0 +1,11 @@
+root root waiting
+roll roll waiting
+roll-again roll-again waiting
+next-die next-die waiting
+next-die-roll next-die-roll waiting
+prev-wraps prev-wraps waiting
+last-die-roll last-die-roll waiting
+tap-d6 tap-d6 waiting
+tap-d100 next-die-roll waiting
+back root [exit 0]
+tap-result-rerolls roll-again waiting

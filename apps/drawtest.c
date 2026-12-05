@@ -35,6 +35,12 @@ int main(void) {
   dsn_set_clip(100, 100, 50, 50);
   dsn_fill_round(-10, 0, 200, 200, DSN_BLACK, 4, DSN_CORNERS_ALL);
   dsn_set_clip(0, 0, -1, -1);
+  // Grey hairlines on an odd row and an odd column, square and rounded, in a
+  // strip nothing else reaches: each must show (the test reads the picture).
+  dsn_fill(150, 781, 100, 1, DSN_LIGHT_GRAY);
+  dsn_fill(261, 771, 1, 25, DSN_LIGHT_GRAY);
+  dsn_fill_round(150, 793, 100, 1, DSN_LIGHT_GRAY, 4, DSN_CORNERS_ALL);
+  dsn_fill(150, 701, 100, 1, DSN_LIGHT_GRAY); // over black: replaces it, as any fill
 
   int lh = dsn_line_height(DSN_FONT_BODY);
   unsigned m = dsn_measure_text("abcd", 4, DSN_FONT_BODY, 0);

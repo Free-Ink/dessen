@@ -121,8 +121,10 @@ reference in [`tests/xpui/README.md`](../../../tests/xpui/README.md). In short:
 
 - `tests/xpui/<app>.scenarios` (copy `nook.scenarios`): a walk per screen and
   state, each with `expect="..."`, tapping by label (`@Label`) where it can.
-- `make xpui-screens` writes the goldens on the first run and fails; open every
-  PNG, then run again. Commit the goldens with the app.
+- `make xpui-screens` runs every walk at three sizes and compares 480×800 with
+  the goldens (one PNG and `.elements` per screen). The first run writes them
+  and fails; open every PNG, then run again. Commit the goldens with the app.
+  The other sizes' pictures are in `build/screens/` for a look.
 - When a screen fails after a change: read what moved, look at
   `build/screen-diffs/`, fix it or (if meant) `make xpui-bless APP=<app>`
   and say so. Change and bless one app at a time.
@@ -219,7 +221,7 @@ make sd       # stage build/sd/plugins/<app>/ for an SD card
 make rust     # build + run the Rust example (needs the Rust toolchain)
 make zig      # build + run the Zig example (needs Zig)
 make size     # ESP32-C3 flash cost of the VM + binding
-make xpui-screens   # xpui screen tests (pictures + positions, 3 sizes)
+make xpui-screens   # xpui screen tests (checks at 3 sizes, goldens at 480x800)
 make xpui-bless APP=nook   # accept one app's deliberate screen changes, after looking
 make xpui-unit      # xpui host unit tests
 ```

@@ -6,7 +6,7 @@ whatever draws them. Two layers, both part of `make test` (via `make xpui`):
 
 | Layer | What it holds still | Where |
 | --- | --- | --- |
-| **Screen tests** | Every screen's picture, where each text and button is, and the screen standards, at three sizes | `*.scenarios`, `golden/`, `tools/screen_test.py` |
+| **Screen tests** | Every screen's picture and where each text and button is, at 480×800; the screen standards and the rules every screen keeps, at three sizes | `*.scenarios`, `golden/`, `tools/screen_test.py` |
 | **Unit tests** | The logic under the screens: the reading log, the clock, puzzles, dice, menus, the recents shelf | `unit/` |
 
 ## Testing a new xpui app (checklist)
@@ -39,9 +39,10 @@ that draws nothing. An app is not done until all of this is in and
    standard the app passes on its `standards =` line. A new app should meet
    all three (`bar taps actions`); if it cannot yet, say why in a comment.
 5. **Make the goldens.** Run `make xpui-screens`. The first run writes
-   `tests/xpui/golden/<app>/*.png` and `*.trace` and fails on purpose. **Open
-   every new PNG** and check it is the screen the walk is named for. Run again:
-   it must pass. Commit the PNGs and traces with the app.
+   `tests/xpui/golden/<app>/` (a `.png` and an `.elements` per screen, and
+   `walks.txt`) and fails on purpose. **Open every new PNG** and check it is
+   the screen the walks ending there are named for. Run again: it must pass.
+   Commit the whole folder with the app.
 6. **Unit-test the logic.** If the app has files that draw nothing (rules,
    parsing, scoring, a generator), add a crate in `tests/xpui/unit/` that
    includes them with `#[path]` (copy `unit/lightsout/`), add it to
@@ -111,18 +112,34 @@ a fixed world: the clock stopped at 2025-11-24 16:00 UTC (`DESSEN_NOW`), UTC
 
 It is drawn through FreeInk's own framebuffer target, the one the SDK renders
 with (`DisplayTarget`: real glyphs, dithered grays, icons), with real fonts
-(`DESSEN_SNAPSHOT`). The screen it ends on is compared with two goldens in
-`golden/<app>/`:
+(`DESSEN_SNAPSHOT`). At every size, every frame keeps the
+[rules every screen keeps](#rules-every-screen-keeps-and-the-screen-standards)
+and the screen it ends on meets the app's standards.
+
+**Goldens are at 480×800 only**, the size most boards have. There the screen
+a walk ends on is compared with its golden in `golden/<app>/`:
 
 | Golden | Compared how | Fails when |
 | --- | --- | --- |
-| `<walk>@<size>.png`, the picture | Ink matched to ink within **1 px** | Any ink moved further, appeared or disappeared. A diff image goes to `build/screen-diffs/`: red is what broke, black is unchanged, blue is only in the golden, grey is only now. |
-| `<walk>@<size>.trace`, the draw calls, with where each text's words land | Every **text** and **button** found again by its label | One moved or resized by more than 1 px, is missing, or is new. The report names each one: `text 'How to Play' moved +0,+2`. |
+| `<screen>.png`, the picture | Ink matched to ink within **1 px** | Any ink moved further, appeared or disappeared. A diff image goes to `build/screen-diffs/<app>/<walk>.png`: red is what broke, black is unchanged, blue is only in the golden, grey is only now. |
+| `<screen>.elements`, where each text's words and each button are | Every **text** and **button** found again by its label | One moved or resized by more than 1 px, is missing, or is new. The report names each one: `text 'How to Play' moved +0,+2`. |
+| `walks.txt`, per walk: the screen it ends on and how it ends | Exactly | The walk ends differently: it waits where it used to leave, exits with another code, or launches something else (`[launch reader /books/dune.epub]`). |
 
-The draw calls themselves are not a test: a new framework is expected to
-draw the same screen with different calls, and when only the calls changed it
-says so in a note. The tolerance is `SCREEN_TOLERANCE` (1 by default; 0 makes
-it exact once the migration is done).
+A screen is stored once however many walks end on it, named after the first
+of them. Root, Back from a pushed screen and a page turned back all end on
+`root`. So do walks that leave the app from it (Back, opening a book): the
+app draws nothing new as it leaves, so what they test is the ending in
+`walks.txt`, and their picture is the screen they left from. A change to one
+screen changes one pair of files.
+
+The other sizes commit nothing: their pictures are left in
+`build/screens/<app>/<walk>@<size>.png` for a look. Look at them when a change
+could reach landscape or a large panel differently, and at each checkpoint.
+`SIZES=480x800` runs the golden size only, for a quick loop.
+
+How a screen is drawn is not a test: a new framework is expected to draw the
+same screen with different calls. The tolerance is `SCREEN_TOLERANCE` (1 by
+default; 0 makes it exact once the migration is done).
 
 ```
 walk plant sizes=480x800 expect="1 of 7 plants" : t173,291
@@ -161,12 +178,15 @@ one walk per size, with `expect=`.
 - **It moved and you meant it** (the new component looks better 4 px lower):
   look at the diff image and the element list, then `make xpui-bless APP=<app>`. Commit
   the goldens with the change, so a reviewer sees the picture change next to
-  the code that made it.
+  the code that made it. A bless rewrites only the screens that changed, and
+  drops the screens no walk ends on any more.
 - **It moved and you did not mean it**: that is the regression this is for.
   The element list says what moved and by how much.
 
-A new walk writes its goldens on the first run and **fails**, so nobody
-commits a picture they never looked at. Open the PNG, then run again.
+A new walk that ends on a new screen writes its golden on the first run and
+**fails**, so nobody commits a picture they never looked at. Open the PNG,
+then run again. One that ends on a screen already recorded is added to
+`walks.txt` and passes.
 
 `make xpui-screens APP=nook` runs one app's walks.
 `python3 tools/screen_test.py --only nook_xpui/help tests/xpui/nook.scenarios`
@@ -179,7 +199,14 @@ Every frame of every walk must:
 - **`screen`:** draw nothing off the screen;
 - **`fit`:** give every text a box at least its font's line tall. Shorter draws
   nothing on a device: the "blank UI" bug (`docs/writing-apps.md`), measured
-  here with the real fonts.
+  here with the real fonts;
+- **`text`:** keep every text's words inside the screen's width, and no two
+  texts' words on top of each other, unless a fill drawn between them hides
+  the first (a dialog over the screen it opened from).
+
+These run at every size, and stand in for the pictures the other sizes no
+longer commit. `tools/test_screen_test.py` checks them, and how goldens are
+stored; `make xpui-screens` runs it first.
 
 An app's `standards = ...` line lists the [screen standards](../../docs/writing-apps.md#screen-standards)
 it meets, checked on the screen each walk ends on. These are exact: the bar

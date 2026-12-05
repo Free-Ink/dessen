@@ -1,0 +1,11 @@
+root root waiting
+next next waiting
+next-next next-next waiting
+page-up root waiting
+page-up-down root waiting
+page-left root waiting
+open-first root [launch reader /books/dune.epub]
+open-second next [launch reader /books/hyperion.epub]
+back-files root [launch browser ]
+tap-book root [launch reader /books/hyperion.epub]
+tap-plugins root [launch home 2]

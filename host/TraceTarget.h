@@ -55,6 +55,8 @@ struct TraceTarget final : freeink::ui::DrawTarget {
   static std::string n(int v) { return std::to_string(v); }
   static std::string pt(Point p) { return n(p.x) + "," + n(p.y); }
   static std::string ink(Paint p) {
+    // A tiled bitmap paint draws black ink in a pattern: a dither.
+    if (p.kind == freeink::ui::PaintKind::Bitmap) return "c4 d";
     return "c" + n(static_cast<int>(p.color)) + (p.kind == freeink::ui::PaintKind::Dither ? " d" : "");
   }
   static std::string round(uint8_t radius, uint8_t corners) {

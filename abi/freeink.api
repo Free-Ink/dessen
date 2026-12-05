@@ -33,7 +33,7 @@
 
 # --- freeink::ui::DrawTarget (16-31) ---
 16 clear()                    : target.fill(self.device_.screen(), Paint::solid(Color::White));
-17 fill(i16 x, i16 y, i16 w, i16 h, u8 color) : if (const Rect r = clip(x, y, w, h, screen); !r.empty()) target.fill(r, paint(color));
+17 fill(i16 x, i16 y, i16 w, i16 h, u8 color) : fillArea(target, screen, w, h, clip(x, y, w, h, screen), color);
 18 fill_round(i16 x, i16 y, i16 w, i16 h, u8 color, u8 radius, u8 corners) : fillRound(target, screen, x, y, w, h, color, radius, corners);
 19 stroke(i16 x, i16 y, i16 w, i16 h, u8 color, u8 width, u8 radius, u8 corners) : strokeRound(target, screen, x, y, w, h, color, width, radius, corners);
 20 line(i16 x0, i16 y0, i16 x1, i16 y1, u8 width, u8 color) : drawLine(target, screen, x0, y0, x1, y1, width, color);

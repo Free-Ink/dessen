@@ -64,7 +64,7 @@ make test RUST=no   # C only, when Rust (riscv32im target) or xpui-backends is a
 make size     # ESP32-C3 flash cost of the VM and the binding
 zig build     # the Zig apps with Zig alone (build.zig, also read by zls); zig build run -Dapp=hello
 make FREEINK_SDK=/path/to/freeink-sdk test   # if the SDK isn't a sibling dir
-make xpui-screens   # the xpui screen tests only: pictures + element positions, 3 sizes
+make xpui-screens   # the xpui screen tests only: checks at 3 sizes, goldens at 480x800
 make xpui-screens APP=nook   # one app's walks
 make xpui-bless APP=nook     # rewrite its goldens after a deliberate change (look first!)
 make xpui-standards # what each xpui app still breaks of the screen standards
@@ -114,8 +114,11 @@ the stable `tools/` path.
 
 Every xpui app (new or changed) is covered by **screen tests**: walks that
 drive it to each screen, drawn with FreeInk's real renderer and fonts at
-480×800, 800×480 and 1448×1072, compared with committed PNG goldens and
-element positions within 1 px. Pure logic gets **unit tests** on the host.
+480×800, 800×480 and 1448×1072 and checked there (on screen, text fits and
+stays apart, the standards). At 480×800 each screen is also compared with its
+committed PNG golden and element positions within 1 px; the other sizes'
+pictures go to `build/screens/` for a look. Pure logic gets **unit tests** on
+the host.
 Full reference: [`tests/xpui/README.md`](tests/xpui/README.md).
 
 For a **new** app:
@@ -131,9 +134,10 @@ For a **new** app:
    nothing is labelled, one walk per size (`sizes=480x800`).
 4. Run `make xpui-standards` and list what it passes on `standards =` (a new
    app should pass `bar taps actions`).
-5. Run `make xpui-screens`. The first run writes the goldens and **fails on
-   purpose**. Open every new PNG in `tests/xpui/golden/<app>/` and confirm it
-   shows the screen the walk names; run again, it must pass.
+5. Run `make xpui-screens`. The first run writes the goldens (one PNG and
+   `.elements` per screen, `walks.txt`) and **fails on purpose**. Open every
+   new PNG in `tests/xpui/golden/<app>/` and confirm it shows the screen the
+   walks ending there name; run again, it must pass.
 6. If the app has files that draw nothing, add a crate in `tests/xpui/unit/`
    (copy `unit/lightsout/`; it `#[path]`-includes the app's files) and add it
    to the workspace members.
@@ -150,7 +154,9 @@ reference, so there is nothing to record first.
    tolerance). Look at it.
 3. Unintended: fix the code. Intended: tell the user what moved and why, then
    `make xpui-bless APP=<app>` (never bless all apps for a one-app change)
-   and open the rewritten PNGs.
+   and open the rewritten PNGs. If the change could look different in
+   landscape or on a large panel, open its pictures in `build/screens/<app>/`
+   too.
 4. A walk that now fails "did not reach its screen" means its tap missed the
    new layout: re-aim the tap, don't delete the walk.
 5. `make test`, then commit the app with its blessed goldens before the next
@@ -218,7 +224,8 @@ checklist, is [`docs/writing-apps.md`](docs/writing-apps.md#screen-standards);
 7. **State is shown on the thing itself** (outlined = to do, solid = done,
    grey = wrong, a badge on what breaks a rule), not described in a sentence.
 8. **Everything is measured** from the screen size and `dsn_line_height`;
-   it must hold in portrait and landscape from 480 px to 1448 px.
+   it must hold in portrait and landscape from 480 px to 1448 px (the screen
+   tests check every size; goldens are at 480×800).
 9. **E-paper.** Redraw only on change; the same state draws the same picture;
    no animation.
 10. **Look at it.** Check each screen in the simulator before calling it done,

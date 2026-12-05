@@ -2,34 +2,42 @@
 """Screen tests for the xpui apps: pictures, element positions and the screen
 standards, from walks through every screen.
 
-Usage: screen_test.py [--update] [--only APP[/WALK]] [--show] SCENARIO_FILE...
+Usage: screen_test.py [--update] [--only APP[/WALK]] [--sizes WxH,...] [--show] SCENARIO_FILE...
        screen_test.py --standards SCENARIO_FILE...
 
 Each scenario file (tests/xpui/<app>.scenarios) lists walks through one app.
 Every walk runs on the desktop runner (build/dessen) at each screen size, in a
 fixed world (the clock, the time zone and the random numbers), drawn through
-FreeInk's own framebuffer target with real fonts (DESSEN_SNAPSHOT). The screen
-it ends on is compared with its goldens in tests/xpui/golden/<app>/:
+FreeInk's own framebuffer target with real fonts (DESSEN_SNAPSHOT).
 
-  <walk>@<w>x<h>.png    the picture. Fails when a pixel of ink has no ink
-                        within TOLERANCE px of it in the other picture; a diff
-                        image is written to build/screen-diffs/.
-  <walk>@<w>x<h>.trace  the draw calls, with where each text's words land.
-                        Every text and button is found again by its label and
-                        must be within TOLERANCE px of where it was, the same
-                        size, and neither missing nor new. The calls themselves
-                        may change (a new framework draws the same picture
-                        differently): that is only a note.
+At GOLDEN_SIZE (480x800) the screen it ends on is compared with its golden in
+tests/xpui/golden/<app>/, stored once however many walks end there and named
+after the first. walks.txt says, for each walk, which screen it ends on and
+how it ends (waiting, or leaving: an exit or a launch, compared exactly; an
+app draws nothing new as it leaves, so it shares the screen it left from):
 
-  - A missing golden is written and FAILS, so nobody commits a picture they
-    never looked at. Look at it, then run again.
-  - --update (or UPDATE_GOLDENS=1) rewrites the goldens that differ.
+  <screen>.png       the picture. Fails when a pixel of ink has no ink within
+                     TOLERANCE px of it in the other picture; a diff image is
+                     written to build/screen-diffs/.
+  <screen>.elements  where each text's words and each button are. Every
+                     text and button is found again by its label and must be
+                     within TOLERANCE px of where it was, the same size, and
+                     neither missing nor new.
+
+  - A walk on a new screen writes its golden and FAILS, so nobody commits a
+    picture they never looked at. Look at it, then run again. One on a screen
+    already recorded is added to walks.txt.
+  - --update (or UPDATE_GOLDENS=1) rewrites the goldens that differ and drops
+    the screens no walk ends on.
+  - --sizes 480x800 runs those sizes only. The other sizes commit nothing:
+    their pictures are left in build/screens/ for a look.
   - --standards checks every walk against every standard, declared or not,
     and lists what each app still breaks. It compares no goldens and always
     succeeds.
 
-Every frame of every walk must also stay on the screen and give each text a
-box at least its font's line tall (shorter draws nothing on a device). The
+Every frame of every walk, at every size, must also stay on the screen, give
+each text a box at least its font's line tall (shorter draws nothing on a
+device), and keep texts inside the screen's width and off each other. The
 screen standards an app declares (`standards = ...`) are checked on the
 screen each walk ends on.
 
@@ -70,12 +78,17 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUNNER = os.path.join(ROOT, "build", "dessen")
 GOLDEN = os.path.join(ROOT, "tests", "xpui", "golden")
 DIFFS = os.path.join(ROOT, "build", "screen-diffs")
+SCREENS = os.path.join(ROOT, "build", "screens")
+INDEX = "walks.txt"
 FIXTURE = os.path.join(ROOT, "tools", "readstats_fixture.py")
 
 # The fixed world every walk runs in.
 NOW = "1764000000"  # 2025-11-24 16:00 UTC, a Monday
 SEED = "7"
 DEFAULT_SIZES = ["480x800", "800x480", "1448x1072"]
+# The one size with goldens: most boards are 480x800. The other sizes run
+# every walk through the live checks and commit nothing.
+GOLDEN_SIZE = "480x800"
 # How far ink and elements may move before a screen fails: a framework that
 # rounds differently moves things a pixel; anything more is a change to look at.
 TOLERANCE = int(os.environ.get("SCREEN_TOLERANCE", "1"))
@@ -470,6 +483,22 @@ def check_fit(frame, size, run, pushed):
     return out
 
 
+def check_text(frame, size, run, pushed):
+    """Always: every text's words inside the screen's width, and no two on
+    top of each other, unless a fill drawn between them hides the first (a
+    dialog over the screen it opened from)."""
+    out = []
+    texts = [(i, o, o.words()) for i, o in enumerate(frame.ops) if o.kind == "text" and o.words()[2] > 0]
+    for _, o, (x, _, w, _) in texts:
+        if x < 0 or x + w > size[0]:
+            out.append("words past the side of the screen: " + o.line)
+    for n, (i, a, ra) in enumerate(texts):
+        for j, b, rb in texts[n + 1:]:
+            if overlaps(ra, rb) and not any(o.kind == "fill" and inside(ra, o.rect) for o in frame.ops[i + 1:j]):
+                out.append("texts on top of each other: %r at %d,%d and %r at %d,%d" % (a.text, *ra[:2], b.text, *rb[:2]))
+    return out
+
+
 def check_bar(frame, size, run, pushed):
     """Standard 2: the bar starts 8 px from the top and is a line plus 16 px."""
     bar_height = run.line_of(1) + 16
@@ -522,7 +551,7 @@ def check_actions(frame, size, run, pushed):
     return out
 
 
-ALWAYS = {"screen": check_screen, "fit": check_fit}
+ALWAYS = {"screen": check_screen, "fit": check_fit, "text": check_text}
 STANDARDS = {"bar": check_bar, "taps": check_taps, "actions": check_actions}
 
 
@@ -599,12 +628,92 @@ def trace_text(walk, size, result):
     return "\n".join(head + [o.line for o in frame.ops] + tail) + "\n"
 
 
-def frame_of(text):
-    return Frame([Op(l) for l in text.splitlines() if l and not l.startswith("#")])
+def elements_text(result):
+    """A golden's text: every text and button on the screen and where it is,
+    one a line: all that is compared besides the picture."""
+    lines = []
+    for (kind, label), rects in sorted(elements(result.frames[-1]).items()):
+        lines += ["%s %d,%d %dx%d | %s" % (kind, x, y, w, h, label) for x, y, w, h in rects]
+    return "\n".join(lines) + "\n"
 
 
-def ending_of(text):
-    return text.splitlines()[2] if text.count("\n") > 2 else ""
+def read_elements(text):
+    out = {}
+    for line in text.splitlines():
+        head, _, label = line.partition(" | ")
+        kind, at, size = head.split(" ")
+        out.setdefault((kind, label), []).append(tuple(int(v) for v in at.split(",") + size.split("x")))
+    return out
+
+
+class Goldens:
+    """One app's goldens, at GOLDEN_SIZE: a picture and its elements for each
+    screen a walk ends on, stored once however many walks end there and named
+    after the first, and walks.txt: for each walk, the screen it ends on and
+    how it ends (waiting, or leaving: an exit or a launch, which draws nothing
+    new, so a walk that leaves shares the screen it left from)."""
+
+    def __init__(self, app):
+        self.dir = os.path.join(GOLDEN, app)
+        self.index, self.fresh = {}, {}  # walk -> (screen, ending); walk -> (png, elements, ending)
+        path = os.path.join(self.dir, INDEX)
+        if os.path.exists(path):
+            for line in open(path):
+                walk, screen, ending = (line.rstrip("\n").split(" ", 2) + ["", ""])[:3]
+                if walk:
+                    self.index[walk] = (screen, ending)
+
+    def screen(self, walk):
+        """The golden (picture, elements, ending) walk ends on, or None."""
+        if walk not in self.index:
+            return None
+        name, ending = self.index[walk]
+        base = os.path.join(self.dir, name)
+        if not all(os.path.exists(base + e) for e in (".png", ".elements")):
+            return None
+        return open(base + ".png", "rb").read(), open(base + ".elements").read(), ending
+
+    def known(self, drawn):
+        """The screen already recorded with drawn's picture and elements, or None."""
+        for walk, (name, _) in self.index.items():
+            old = self.screen(walk)
+            if old is not None and old[:2] == drawn[:2]:
+                return name
+        return None
+
+    def save(self, order, update):
+        """Writes the screens of the walks in `order`, the ones drawn now
+        where there was none (or with update), the recorded ones otherwise.
+        Only with update is a walk no longer in `order` dropped and a file
+        no walk ends on removed; a run that drew nothing at GOLDEN_SIZE
+        writes nothing."""
+        if not self.fresh:
+            return
+        if not update:
+            order = list(dict.fromkeys(list(self.index) + order))
+        drawn = {}
+        for walk in order:
+            old = self.screen(walk)
+            new = self.fresh.get(walk)
+            if new is not None and (update or old is None):
+                drawn[walk] = new
+            elif old is not None:
+                drawn[walk] = old
+        names, index = {}, {}
+        for walk in order:
+            if walk in drawn:
+                index[walk] = (names.setdefault(drawn[walk][:2], walk), drawn[walk][2])
+        os.makedirs(self.dir, exist_ok=True)
+        keep = {INDEX}
+        for (png, text), name in names.items():
+            for ext, data in ((".png", png), (".elements", text)):
+                keep.add(name + ext)
+                write_if_changed(os.path.join(self.dir, name + ext), data)
+        write_if_changed(os.path.join(self.dir, INDEX), "".join("%s %s %s\n" % (w, *v) for w, v in index.items()))
+        for f in os.listdir(self.dir) if update else []:
+            if f not in keep and f.endswith((".png", ".elements", ".trace")):
+                os.remove(os.path.join(self.dir, f))
+        self.index = index
 
 
 def cut(lines):
@@ -613,7 +722,7 @@ def cut(lines):
     return lines[:DIFF_LINES] + ["... %d more" % (len(lines) - DIFF_LINES)]
 
 
-def check_walk(walk, size, update, show, standards=None):
+def check_walk(walk, size, update, show, goldens=None, standards=None):
     w, h = (int(v) for v in size.split("x"))
     tmp = tempfile.mkdtemp(prefix="screen-test-")
     env = {"DESSEN_SCREEN": size, "DESSEN_BOARD": walk.board, "DESSEN_SNAPSHOT": os.path.join(tmp, "screen.png")}
@@ -649,58 +758,65 @@ def check_walk(walk, size, update, show, standards=None):
     if standards is not None or result.png is None:
         return problems, notes
 
-    text = trace_text(walk, size, result)
-    base = os.path.join(GOLDEN, walk.spec.app, "%s@%s" % (walk.name, size))
-    rel = os.path.relpath(base, ROOT)
     if show:
-        sys.stdout.write(text)
-    os.makedirs(os.path.dirname(base), exist_ok=True)
-    if not os.path.exists(base + ".png"):
-        write(base + ".png", result.png)
-        write(base + ".trace", text)
-        return problems + ["new golden written, look at it and run again: %s.png" % rel], notes
-    old_png = open(base + ".png", "rb").read()
-    old_text = open(base + ".trace").read() if os.path.exists(base + ".trace") else None
+        sys.stdout.write(trace_text(walk, size, result))
+    if size != GOLDEN_SIZE:
+        # No golden: the picture is kept under build/ for a look.
+        write(os.path.join(SCREENS, walk.spec.app, "%s@%s.png" % (walk.name, size)), result.png)
+        return problems, notes
+    drawn = (result.png, elements_text(result), result.ending())
+    goldens.fresh[walk.name] = drawn
+    old = goldens.screen(walk.name)
+    rel = os.path.relpath(goldens.dir, ROOT)
+    if old is None:
+        same = goldens.known(drawn)
+        if same is not None:
+            return problems, notes + ["recorded: it ends on %s, a screen already in %s" % (same, rel)]
+        return problems + ["new golden written, look at it and run again: %s/%s.png" % (rel, walk.name)], notes
+    screen = os.path.join(rel, goldens.index[walk.name][0])
 
     differs = []
-    if old_png != result.png:
-        old_pic, new_pic = read_png(old_png), read_png(result.png)
+    if old[0] != result.png:
+        old_pic, new_pic = read_png(old[0]), read_png(result.png)
         count, box, bad = compare_pictures(old_pic, new_pic, TOLERANCE)
         if count < 0:
             differs.append("the picture changed size")
         elif count:
-            diff = os.path.join(DIFFS, walk.spec.app, "%s@%s.png" % (walk.name, size))
+            diff = os.path.join(DIFFS, walk.spec.app, "%s.png" % walk.name)
             write_diff(diff, old_pic, new_pic, bad)
             differs.append("%d pixels of ink moved more than %d px, within %d,%d %dx%d; see %s"
                            % (count, TOLERANCE, *box, os.path.relpath(diff, ROOT)))
         else:
-            notes.append("the picture moved within %d px: %s.png" % (TOLERANCE, rel))
-    if old_text is not None and old_text != text:
-        moved = compare_elements(elements(frame_of(old_text)), elements(frame_of(text)), TOLERANCE)
+            notes.append("the picture moved within %d px: %s.png" % (TOLERANCE, screen))
+    if old[1] != drawn[1]:
+        moved = compare_elements(read_elements(old[1]), read_elements(drawn[1]), TOLERANCE)
         if moved:
             differs.append("elements changed:\n          " + "\n          ".join(cut(moved)))
-        if ending_of(old_text) != ending_of(text):
-            differs.append("it ends differently: %s, was %s" % (ending_of(text)[2:], ending_of(old_text)[2:]))
         if not moved and not differs:
-            notes.append("the draw calls changed, the screen did not: %s.trace" % rel)
+            notes.append("the elements moved within %d px: %s.elements" % (TOLERANCE, screen))
         if differs and not update:
-            calls = list(difflib.unified_diff(old_text.splitlines(), text.splitlines(), "golden", "now", lineterm="", n=0))
-            differs.append("the draw calls (diff):\n          " + "\n          ".join(cut(calls)))
+            lines = list(difflib.unified_diff(old[1].splitlines(), drawn[1].splitlines(), "golden", "now", lineterm="", n=0))
+            differs.append("the elements (diff):\n          " + "\n          ".join(cut(lines)))
 
-    if update and (old_png != result.png or old_text != text):
-        write(base + ".png", result.png)
-        write(base + ".trace", text)
-        notes.append("golden updated: " + rel)
+    if old[2] != drawn[2]:
+        differs.append("it ends differently: %s, was %s" % (drawn[2], old[2]))
+
+    if update and old != drawn:
+        notes.append("golden updated: " + screen)
     elif differs:
-        problems.append("differs from %s:\n        - %s" % (rel, "\n        - ".join(differs)))
-    elif old_text is None:
-        write(base + ".trace", text)
+        problems.append("differs from %s:\n        - %s" % (screen, "\n        - ".join(differs)))
     return problems, notes
 
 
 def write(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "wb" if isinstance(data, bytes) else "w") as f:
         f.write(data)
+
+
+def write_if_changed(path, data):
+    if not os.path.exists(path) or open(path, "rb" if isinstance(data, bytes) else "r").read() != data:
+        write(path, data)
 
 
 def dedupe(items):
@@ -716,7 +832,10 @@ def dedupe(items):
 def main(argv):
     update = "--update" in argv or os.environ.get("UPDATE_GOLDENS") == "1"
     show, report = "--show" in argv, "--standards" in argv
-    only = None
+    only = sizes = None
+    if "--sizes" in argv:
+        sizes = argv[argv.index("--sizes") + 1].replace(",", " ").split()
+        argv = argv[:argv.index("--sizes")] + argv[argv.index("--sizes") + 2:]
     if "--only" in argv:
         only = argv[argv.index("--only") + 1]
         argv = argv[:argv.index("--only")] + argv[argv.index("--only") + 2:]
@@ -729,10 +848,13 @@ def main(argv):
     for path in files:
         spec = Spec(path)
         broken = {}
+        goldens = Goldens(spec.app)
         for walk in spec.walks:
             if only and only not in (spec.app, spec.app + "/" + walk.name):
                 continue
             for size in walk.sizes:
+                if sizes and size not in sizes:
+                    continue
                 checked += 1
                 label = "%s/%s@%s" % (spec.app, walk.name, size)
                 if report:
@@ -740,7 +862,7 @@ def main(argv):
                     for p in problems:
                         broken.setdefault(re.sub(r"^frame \d+: ", "", re.sub(r"[:(].*", "", p)), []).append(label)
                     continue
-                problems, notes = check_walk(walk, size, update, show)
+                problems, notes = check_walk(walk, size, update, show, goldens)
                 for n in notes:
                     print("  note  %s: %s" % (label, n))
                 if problems:
@@ -748,6 +870,9 @@ def main(argv):
                     print("  FAIL  %s" % label)
                     for p in problems:
                         print("        " + p)
+        if not report:
+            order = [w.name for w in spec.walks if GOLDEN_SIZE in w.sizes]
+            goldens.save(list(dict.fromkeys(order)), update)
         if report:
             print("%s (declares: %s)" % (spec.app, " ".join(spec.standards) or "none"))
             for rule, where in sorted(broken.items()):

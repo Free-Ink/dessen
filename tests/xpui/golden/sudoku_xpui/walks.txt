@@ -1,0 +1,12 @@
+root root waiting
+root-touch root waiting
+move move waiting
+move-row move-row waiting
+wraps wraps waiting
+step-given-does-nothing root waiting
+step-blank step-blank waiting
+step-blank-twice step-blank-twice waiting
+step-to-blank move waiting
+back root [exit 0]
+tap-cell move waiting
+tap-cell-5 tap-cell-5 waiting

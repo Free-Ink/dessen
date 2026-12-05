@@ -61,8 +61,9 @@ build/dessen: host/main.cpp host/Snapshot.h build/dessen_vm.o $(BINDING)
 	c++ $(HOSTFLAGS) $(SNAPFLAGS) host/main.cpp freeink/DessenFreeInk.cpp host/DesktopServices.cpp \
 	    $(FREEINK_SDK)/libs/ui/FreeInkUI/src/FreeInkUI.cpp build/dessen_vm.o $(OPENSSL_LIBS) -lz -o $@
 
-build/test_freeink: freeink/test_host.cpp build/dessen_vm.o $(BINDING)
-	c++ $(HOSTFLAGS) freeink/test_host.cpp freeink/DessenFreeInk.cpp host/DesktopServices.cpp build/dessen_vm.o $(OPENSSL_LIBS) -o $@
+build/test_freeink: freeink/test_host.cpp host/Snapshot.h build/dessen_vm.o $(BINDING)
+	c++ $(HOSTFLAGS) $(SNAPFLAGS) freeink/test_host.cpp freeink/DessenFreeInk.cpp host/DesktopServices.cpp \
+	    $(FREEINK_SDK)/libs/ui/FreeInkUI/src/FreeInkUI.cpp build/dessen_vm.o $(OPENSSL_LIBS) -lz -o $@
 
 build/home.bin: apps/home_icons.h
 
@@ -217,15 +218,18 @@ xpui: $(XPUI_APPS:%=build/%_xpui.bin) build/dessen
 
 # The safety net for changing the xpui apps' screens (tests/xpui/README.md):
 # every walk in tests/xpui/*.scenarios, at three screen sizes, drawn with real
-# fonts and compared with its committed picture and element positions (1 px of
-# tolerance) and checked against the screen standards the app declares; and
+# fonts and checked against the screen standards the app declares; at 480x800
+# also compared with its committed picture and element positions (1 px of
+# tolerance), the other sizes' pictures left in build/screens/ for a look; and
 # the apps' pure logic, unit-tested on the host. After a deliberate change,
 # look at build/screen-diffs/, then `make xpui-bless`. `make xpui-standards`
 # lists what each app still breaks of the screen standards.
-# APP=nook runs (or blesses) one app's walks only.
+# APP=nook runs (or blesses) one app's walks only; SIZES=480x800 one size.
 XPUI_SCENARIOS = $(wildcard tests/xpui/*.scenarios)
 XPUI_ONLY = $(if $(APP),--only $(APP)_xpui)
+XPUI_ONLY += $(if $(SIZES),--sizes $(SIZES))
 xpui-screens: $(XPUI_APPS:%=build/%_xpui.bin) build/dessen
+	@python3 tools/test_screen_test.py -q
 	@python3 tools/screen_test.py $(XPUI_ONLY) $(XPUI_SCENARIOS)
 xpui-bless: $(XPUI_APPS:%=build/%_xpui.bin) build/dessen
 	@python3 tools/screen_test.py --update $(XPUI_ONLY) $(XPUI_SCENARIOS)

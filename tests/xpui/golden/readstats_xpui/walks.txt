@@ -1,0 +1,18 @@
+page1 page1 waiting
+focus-icon focus-icon waiting
+page2 focus-icon waiting
+page2-back page1 waiting
+page2-focus page2-focus waiting
+page2-focus-more page2-focus-more waiting
+walk-all walk-all waiting
+back-to-page1 page1 waiting
+leave page1 [exit 0]
+tap-empty-turns tap-empty-turns waiting
+open-book page1 [launch reader /books/dune.epub]
+open-settings tap-empty-turns [launch home 5]
+open-home page2-focus [launch home 0]
+empty empty waiting
+no-storage no-storage waiting
+import-offer import-offer waiting
+import page1 waiting
+import-cancel empty waiting

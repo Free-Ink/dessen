@@ -133,6 +133,22 @@ Paint paint(uint32_t color) {
   }
 }
 
+// Fills `vis`, the visible part of an app rect `w` x `h`, in panel coordinates.
+// FreeInk's light gray inks even columns of even rows only, so a grey area one
+// pixel thin on an odd row or column would draw nothing. It is drawn as every
+// other pixel in ink instead, where x + y is odd in app coordinates: the 50%
+// checkerboard the other xpui backends draw grey with. Like any fill, it
+// replaces what is under it. The tile starts at the rect, so its phase is
+// picked from where the rect lies.
+void fillArea(DrawTarget& target, View screen, int32_t w, int32_t h, Rect vis, uint32_t color) {
+  if (vis.empty()) return;
+  if (color != DSN_LIGHT_GRAY || (w > 1 && h > 1)) return target.fill(vis, paint(color));
+  static constexpr uint8_t kEven[] = {0x80, 0x40}, kOdd[] = {0x40, 0x80};  // ink where x + y in the tile is even, odd
+  const bool odd = ((vis.x - screen.originX + vis.y - screen.originY) & 1) != 0;
+  target.fill(vis, Paint::solid(Color::White));
+  target.fill(vis, Paint::bitmapFill(BitmapFill{BitmapRef{odd ? kEven : kOdd, 2, 2, BitmapFormat::BW1}, BitmapMode::Tile}));
+}
+
 // ---- Geometry crossing the safe area's edge. A target that can clip draws the
 // ---- whole shape under a clip of the visible part, so the edge cuts it where
 // ---- it crosses. FreeInk's clipping is optional per board, so without it the
@@ -212,7 +228,8 @@ void fillRound(DrawTarget& target, View screen, int32_t x, int32_t y, int32_t w,
   if (vis.empty()) return;
   const uint8_t r = radiusOf(radius);
   const auto keep = static_cast<uint8_t>(corners & CornersAll);
-  if (r == 0 || !crosses(x, y, w, h, screen)) return target.fill(vis, paint(color), r, keep);
+  if (r == 0 || w == 1 || h == 1) return fillArea(target, screen, w, h, vis, color);
+  if (!crosses(x, y, w, h, screen)) return target.fill(vis, paint(color), r, keep);
   const Rect cut = trimmed(x, y, w, h, screen, reach(w, h, r, 0));
   if (underClip(target, vis, [&] { target.fill(cut, paint(color), r, keep); })) return;
   target.fill(vis, paint(color), r, keep & wholeCorners(x, y, w, h, screen));
@@ -239,7 +256,7 @@ void strokeRound(DrawTarget& target, View screen, int32_t x, int32_t y, int32_t 
                                {x, y + wide, wide, h - 2 * wide},
                                {x + w - wide, y + wide, wide, h - 2 * wide}};
   for (const auto& b : bands)
-    if (const Rect band = clip(b[0], b[1], b[2], b[3], screen); !band.empty()) target.fill(band, paint(color));
+    fillArea(target, screen, b[2], b[3], clip(b[0], b[1], b[2], b[3], screen), color);
 }
 
 // Cuts the segment to `box` (Liang-Barsky: both ends worked out from the

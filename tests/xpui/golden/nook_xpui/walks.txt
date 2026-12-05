@@ -1,0 +1,7 @@
+root root waiting
+help help waiting
+help-arrow-back root waiting
+plant plant waiting
+ask-new ask-new waiting
+keep-playing plant waiting
+new-shelf new-shelf waiting

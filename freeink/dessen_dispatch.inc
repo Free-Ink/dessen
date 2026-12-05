@@ -54,7 +54,7 @@ case 17: { // fill
   const int32_t h = static_cast<int16_t>(a[1] >> 16); (void)h;
   const uint32_t color = static_cast<uint8_t>(a[2] >> 0); (void)color;
   uint32_t result = 0;
-  if (const Rect r = clip(x, y, w, h, screen); !r.empty()) target.fill(r, paint(color));
+  fillArea(target, screen, w, h, clip(x, y, w, h, screen), color);
   a[0] = result;
   break;
 }
