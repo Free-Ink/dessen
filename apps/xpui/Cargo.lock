@@ -97,12 +97,12 @@ dependencies = [
 [[package]]
 name = "xpui"
 version = "0.1.0"
-source = "git+https://github.com/XPUI-Framework/xpui-framework?branch=main#42c4f09a2235a4abff3086dfa24077aba985216a"
+source = "git+https://github.com/XPUI-Framework/xpui-framework?branch=main#13aecf4a7447f43a0839fafbe1aa8c9d252c189f"
 
 [[package]]
 name = "xpui-chrome"
 version = "0.1.0"
-source = "git+https://github.com/XPUI-Framework/xpui-chrome?branch=main#eb231ab1d47be6f2322a7a77001d9a9d082b093c"
+source = "git+https://github.com/XPUI-Framework/xpui-chrome?branch=main#25c0008b92a98b5dbaa97a0f181e3c127c98776a"
 dependencies = [
  "xpui",
 ]
@@ -110,7 +110,7 @@ dependencies = [
 [[package]]
 name = "xpui-dessen"
 version = "0.1.0"
-source = "git+https://github.com/XPUI-Framework/xpui-backends?branch=main#9206186da0bd6e7f60841dec14d69d66723356f3"
+source = "git+https://github.com/XPUI-Framework/xpui-backends?branch=main#f7f2fa3cac613498d9ef5ef6613c12ecafe46836"
 dependencies = [
  "dessen",
  "xpui",

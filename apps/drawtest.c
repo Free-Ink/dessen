@@ -17,7 +17,24 @@ int main(void) {
   dsn_fill_round(10, 10, 50, 30, DSN_BLACK, 6, DSN_CORNERS_ALL);
   dsn_stroke(-20, -20, 60, 60, DSN_BLACK, 3, 0, DSN_CORNERS_ALL); // partly off screen: clipped
   dsn_triangle(100, 10, 140, 60, 60, 60, DSN_DARK_GRAY);
-  dsn_line(-5, -5, w + 100, h + 100, 2, DSN_BLACK); // pinned to the screen
+  dsn_line(-5, -5, w + 100, h + 100, 2, DSN_BLACK); // crosses two edges: cut, not bent
+  // Across an edge: cut there, with no false corner or side where it is cut.
+  dsn_fill_round(-10, 100, 60, 40, DSN_BLACK, 8, DSN_CORNERS_ALL);
+  dsn_stroke(w - 30, 200, 60, 40, DSN_BLACK, 2, 8, DSN_CORNERS_ALL);
+  dsn_triangle(-40, 300, 40, 300, 0, 360, DSN_BLACK);
+  dsn_stroke(10, 400, 6, 6, DSN_BLACK, 3, 0, DSN_CORNERS_ALL); // half the side: filled
+  // Hostile sizes, each of which once hung the host or drew nothing: a corner
+  // at the 16-bit limit, a fill as big as the ABI allows, and huge shapes
+  // whose small visible part must still be drawn.
+  dsn_line(-10, 0, 10, 798, 2, DSN_BLACK); // its cut falls at y = 438.9: rounded, not truncated
+  dsn_triangle(0, 0, 10, 0, 0, 32767, DSN_BLACK);
+  dsn_fill_round(-32000, -32000, 32767, 32767, DSN_BLACK, 1, DSN_CORNERS_ALL);
+  dsn_fill_round(10, 300, 40, 32767, DSN_BLACK, 4, DSN_CORNERS_ALL);
+  dsn_stroke(400, 10, 32767, 100, DSN_BLACK, 3, 0, DSN_CORNERS_ALL);
+  // A crossing shape stays inside the app's own clip.
+  dsn_set_clip(100, 100, 50, 50);
+  dsn_fill_round(-10, 0, 200, 200, DSN_BLACK, 4, DSN_CORNERS_ALL);
+  dsn_set_clip(0, 0, -1, -1);
 
   int lh = dsn_line_height(DSN_FONT_BODY);
   unsigned m = dsn_measure_text("abcd", 4, DSN_FONT_BODY, 0);

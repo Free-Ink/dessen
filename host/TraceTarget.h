@@ -18,6 +18,8 @@ struct TraceTarget final : freeink::ui::DrawTarget {
   std::vector<std::string> ops;
   int lines = 0;
   bool echo = false;
+  // A target that cannot clip, as FreeInk allows, to test the host's own cuts.
+  bool canClip = true;
 
   void add(const std::string& op) {
     if (echo) puts(op.c_str());
@@ -40,6 +42,7 @@ struct TraceTarget final : freeink::ui::DrawTarget {
   Rect clip_{0, 0, 32767, 32767};
   Rect clipRect() const override { return clip_; }
   bool setClipRect(Rect r) override {
+    if (!canClip) return false;
     clip_ = r;
     if (also) also->setClipRect(r);
     add("clip " + at(r));
@@ -57,24 +60,34 @@ struct TraceTarget final : freeink::ui::DrawTarget {
   static std::string round(uint8_t radius, uint8_t corners) {
     return radius ? " r" + n(radius) + "/" + n(corners) : "";
   }
+  // The short format's radius and corners: only when there are any, so a
+  // square shape reads as before, and corners only when not all four.
+  static std::string corners(uint8_t radius, uint8_t which) {
+    if (!radius) return "";
+    return " r" + n(radius) + (which == freeink::ui::CornersAll ? "" : " k" + n(which));
+  }
 
-  void fill(Rect r, Paint p, uint8_t radius, uint8_t corners) override {
-    if (also) also->fill(r, p, radius, corners);
-    add("fill " + at(r) + " " + ink(p) + (detail ? round(radius, corners) : ""));
+  void fill(Rect r, Paint p, uint8_t radius, uint8_t which) override {
+    if (also) also->fill(r, p, radius, which);
+    add("fill " + at(r) + " " + ink(p) + (detail ? round(radius, which) : corners(radius, which)));
   }
-  void stroke(Rect r, Paint p, uint8_t width, uint8_t radius, uint8_t corners) override {
-    if (also) also->stroke(r, p, width, radius, corners);
-    add("stroke " + at(r) + " w" + n(width) + (detail ? " " + ink(p) + round(radius, corners) : ""));
+  void stroke(Rect r, Paint p, uint8_t width, uint8_t radius, uint8_t which) override {
+    if (also) also->stroke(r, p, width, radius, which);
+    add("stroke " + at(r) + " w" + n(width) + (detail ? " " + ink(p) + round(radius, which) : corners(radius, which)));
   }
+  // Lines are counted, and in the short format recorded only when asked: a
+  // polyhedron draws dozens.
+  bool recordLines = false;
   void line(Point from, Point to, uint8_t width, Paint p) override {
     lines++;
     if (also) also->line(from, to, width, p);
     if (detail) add("line " + pt(from) + " - " + pt(to) + " w" + n(width) + " " + ink(p));
     else if (echo) printf("line %d,%d - %d,%d\n", from.x, from.y, to.x, to.y);
+    else if (recordLines) add("line " + pt(from) + " - " + pt(to) + " w" + n(width));
   }
   void triangle(Point a, Point b, Point c, Paint p) override {
     if (also) also->triangle(a, b, c, p);
-    add(detail ? "triangle " + pt(a) + " " + pt(b) + " " + pt(c) + " " + ink(p) : "triangle");
+    add("triangle " + pt(a) + " " + pt(b) + " " + pt(c) + (detail ? " " + ink(p) : ""));
   }
   void text(Rect r, const char* text, freeink::ui::TextStyle s) override {
     if (also) also->text(r, text, s);

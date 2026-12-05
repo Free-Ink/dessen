@@ -1,6 +1,8 @@
 // Host check for the FreeInk binding: runs real app binaries against a
 // recording DrawTarget. Usage: test_host hello oob lightsout dice sudoku drawtest asynctest home (.bin)
+#include <algorithm>
 #include <cassert>
+#include <cctype>
 #include <csignal>
 #include <cstdlib>
 #include <cstdio>
@@ -415,13 +417,77 @@ int main(int argc, char** argv) {
 
   // drawtest: every drawing call reaches the target with clipped, unpacked
   // arguments, and bad input is refused (the app checks the return values).
+  for (bool can : {true, false}) {
+    assert(host.load(mem, readApp(argv[6]), sizeof mem));
+    target.ops.clear();
+    target.canClip = can, target.recordLines = true;
+    while (host.step(target, screen, none) == dessen::State::Running) {}
+    const auto follows = [&](std::vector<std::string> run) {
+      for (size_t i = 0; i + run.size() <= target.ops.size(); i++)
+        if (std::equal(run.begin(), run.end(), target.ops.begin() + static_cast<long>(i))) return true;
+      return false;
+    };
+    const std::string back = "clip 0,0 32767x32767";
+    if (can) {
+      // A target that clips gets the shape under a clip of what shows, cut a
+      // little outside the safe area: past the reach of its curve and stroke
+      // (twice the radius, plus the stroke, plus 2), so what shows is the
+      // whole shape's, and the SDK never walks far off the panel. A line is
+      // cut half its brush plus 2 out, rounded to nearest from its own ends;
+      // a triangle 4 out, as a fan.
+      assert(follows({"clip 0,0 40x40", "stroke -5,-5 45x45 w3", back}));
+      assert(follows({"clip 0,0 480x800", "line -3,-2 - 482,748 w2", back}));
+      assert(follows({"clip 0,100 50x40", "fill -10,100 60x40 c4 r8", back}));
+      assert(follows({"clip 450,200 30x40", "stroke 450,200 50x40 w2 r8", back}));
+      assert(follows({"clip 0,0 480x800", "triangle -4,300 40,300 0,360", "triangle -4,300 0,360 -4,354", back}));
+    } else {
+      // One that cannot gets the host's own cuts: a line cut where its brush
+      // stays inside, not bent; no rounded corner on a cut edge (k10: right
+      // ones only); a stroke as the sides that show, with no false side along
+      // the cut; a triangle as the polygon left, with no sliver.
+      assert(follows({"triangle 100,10 140,60 60,60", "line 1,4 - 478,742 w2", "fill 0,100 50x40 c4 r8 k10"}));
+      assert(follows({"fill 0,37 40x3 c4", "fill 37,0 3x37 c4", "triangle 100,10 140,60 60,60"}));
+      assert(follows({"fill 450,200 30x2 c4", "fill 450,238 30x2 c4", "fill 450,202 2x36 c4",
+                      "triangle 0,300 40,300 0,360", "fill 10,400 6x6 c4"}));
+    }
+    assert(shows("fill 10,400 6x6 c4")); // as wide as half a side: filled
+    // Hostile sizes end, and draw their visible part: a corner at 32767 is
+    // cut to the panel (4 out, under a clip), a 32767-wide fill walks the
+    // panel and its reach, not a billion pixels, and two huge shapes whose
+    // right or bottom once wrapped to nothing are drawn.
+    if (can) {
+      assert(follows({"clip 0,0 480x800", "line -3,279 - 10,798 w2", back, "clip 0,0 480x800", "triangle 0,0 10,0 10,803",
+                      "triangle 0,0 10,803 0,803", back}));
+      assert(follows({"clip 0,0 480x767", "fill -4,-4 488x771 c4 r1", back}));
+      assert(follows({"clip 10,300 40x500", "fill 10,300 40x510 c4 r4", back}));
+      assert(follows({"clip 400,10 80x100", "stroke 400,10 85x100 w3", back}));
+      // Under the app's clip, a crossing shape is clipped to both, and the
+      // app's clip is what comes back.
+      assert(follows({"clip 100,100 50x50", "clip 100,100 50x50", "fill -10,0 200x200 c4 r4", "clip 100,100 50x50"}));
+    } else {
+      assert(follows({"line 1,439 - 10,798 w2", "triangle 0,0 10,0 10,799", "triangle 0,0 10,799 0,799", "fill 0,0 480x767 c4 r1 k0",
+                      "fill 10,300 40x500 c4 r4 k3", "fill 400,10 80x3 c4"}));
+    }
+    // Nothing the target is handed lies far off the panel.
+    for (const auto& op : target.ops) {
+      if (op.rfind("clip", 0) == 0) continue;
+      long n = 0;
+      for (const char* c = op.c_str(); *c; c++)
+        if ((*c == '-' && isdigit(c[1])) || (isdigit(*c) && (c == op.c_str() || !isdigit(c[-1])))) {
+          n = strtol(c, nullptr, 10);
+          assert(n > -64 && n < 1000);
+          while (c[1] && isdigit(c[1])) c++;
+        }
+    }
+  }
+  target.canClip = true, target.recordLines = false;
   assert(host.load(mem, readApp(argv[6]), sizeof mem));
   target.ops.clear();
   target.lines = 0;
   while (host.step(target, screen, none) == dessen::State::Running) {}
   assert(host.state() == dessen::State::Exited && host.exitCode() == 0);
-  assert(shows("fill 10,10 50x30 c4") && shows("stroke 0,0 40x40 w3") && shows("triangle"));
-  assert(shows("text 0,100 wrapped and centred") && shows("bitmap 200,10 8x8 src 8x8") && target.lines == 1);
+  assert(shows("fill 10,10 50x30 c4 r6") && shows("stroke -5,-5 45x45 w3") && shows("triangle 100,10"));
+  assert(shows("text 0,100 wrapped and centred") && shows("bitmap 200,10 8x8 src 8x8") && target.lines == 2);
   // set_clip: clipped to the safe area, the scrim dithers, a negative width
   // lifts the clip, an off-screen one is empty, and the firmware's clip is
   // back once the app stops.
@@ -462,6 +528,9 @@ int main(int argc, char** argv) {
   while (host.step(target, bezel, none) == dessen::State::Running) {}
   assert(host.state() == dessen::State::Exited && host.exitCode() == 0);
   assert(shows("clip 60,30 100x50") && !shows(" w1"));
+  // A crossing shape is cut and clipped in panel coordinates: the safe area
+  // starts at 40,10, so the stroke at app -20,-20 is trimmed to app -5,-5.
+  assert(shows("clip 40,10 40x40") && shows("stroke 35,5 45x45 w3"));
 
   // Button hints are the host's: dsn_device reports how much of its band
   // falls inside the app's area (40 px, less the 30 px bezel under it), and

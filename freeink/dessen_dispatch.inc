@@ -67,7 +67,7 @@ case 18: { // fill_round
   const uint32_t radius = static_cast<uint8_t>(a[2] >> 8); (void)radius;
   const uint32_t corners = static_cast<uint8_t>(a[2] >> 16); (void)corners;
   uint32_t result = 0;
-  if (const Rect r = clip(x, y, w, h, screen); !r.empty()) target.fill(r, paint(color), radius, corners & CornersAll);
+  fillRound(target, screen, x, y, w, h, color, radius, corners);
   a[0] = result;
   break;
 }
@@ -81,7 +81,7 @@ case 19: { // stroke
   const uint32_t radius = static_cast<uint8_t>(a[2] >> 16); (void)radius;
   const uint32_t corners = static_cast<uint8_t>(a[2] >> 24); (void)corners;
   uint32_t result = 0;
-  if (const Rect r = clip(x, y, w, h, screen); !r.empty()) target.stroke(r, paint(color), width ? width : 1, radius, corners & CornersAll);
+  strokeRound(target, screen, x, y, w, h, color, width, radius, corners);
   a[0] = result;
   break;
 }
@@ -93,7 +93,7 @@ case 20: { // line
   const uint32_t width = static_cast<uint8_t>(a[2] >> 0); (void)width;
   const uint32_t color = static_cast<uint8_t>(a[2] >> 8); (void)color;
   uint32_t result = 0;
-  if (screen.width > 0 && screen.height > 0) target.line(pin(x0, y0, screen), pin(x1, y1, screen), width < 1 ? 1 : width > 8 ? 8 : width, paint(color));
+  drawLine(target, screen, x0, y0, x1, y1, width, color);
   a[0] = result;
   break;
 }
@@ -106,7 +106,7 @@ case 21: { // triangle
   const int32_t cy = static_cast<int16_t>(a[2] >> 16); (void)cy;
   const uint32_t color = static_cast<uint8_t>(a[3] >> 0); (void)color;
   uint32_t result = 0;
-  if (screen.width > 0 && screen.height > 0) target.triangle(pin(ax, ay, screen), pin(bx, by, screen), pin(cx, cy, screen), paint(color));
+  drawTriangle(target, screen, {{ax, ay}, {bx, by}, {cx, cy}}, color);
   a[0] = result;
   break;
 }

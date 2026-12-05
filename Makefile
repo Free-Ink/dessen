@@ -190,6 +190,7 @@ XPUI_OUT = build/xpui/riscv32im-unknown-none-elf/release
 XPUI_LOCKED ?=
 xpui-build: $(GEN)
 	cd apps/xpui && $(RUST_SDK) build $(XPUI_LOCKED) --release --target-dir ../../build/xpui
+	@if [ -f apps/xpui/.cargo/local.toml ]; then echo "note: apps/xpui/.cargo/local.toml is in place, so apps/xpui/Cargo.lock now names local paths: do not commit it (apps/xpui/.cargo/local.toml.example says how to undo it)"; fi
 
 $(XPUI_APPS:%=build/%_xpui.bin): build/%_xpui.bin: xpui-build
 	$(RISCV)objcopy -O binary $(XPUI_OUT)/$*_xpui $@

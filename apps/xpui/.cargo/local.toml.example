@@ -1,7 +1,13 @@
 # Copy to local.toml (ignored by git) to build the apps against local checkouts
 # instead of the git dependencies in ../Cargo.toml. Paths are relative to
 # apps/xpui and assume ~/Developer/{Freeink/dessen,XPUI/<repo>}; adjust them
-# to your layout. Delete local.toml to go back to the git sources.
+# to your layout.
+#
+# While it is in place, cargo rewrites apps/xpui/Cargo.lock: the patched
+# crates lose their `source` lines. Do not commit that lock: CI builds
+# --locked from the git sources. To go back, delete local.toml and run
+# `cargo fetch` in apps/xpui: the patched crates are pinned again at their
+# branch's newest commit and nothing else in the lock moves.
 #
 # A patch only replaces a branch that exists on the remote: cargo still
 # fetches the git source, so a branch nobody pushed fails even when patched.

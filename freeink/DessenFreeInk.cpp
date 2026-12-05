@@ -133,6 +133,227 @@ Paint paint(uint32_t color) {
   }
 }
 
+// ---- Geometry crossing the safe area's edge. A target that can clip draws the
+// ---- whole shape under a clip of the visible part, so the edge cuts it where
+// ---- it crosses. FreeInk's clipping is optional per board, so without it the
+// ---- host cuts the geometry itself: nothing unclipped ever reaches the SDK.
+
+// The safe area as a panel rect.
+Rect areaOf(View view) { return Rect{view.originX, view.originY, view.width, view.height}; }
+
+bool inside(int32_t x, int32_t y, View view) { return x >= 0 && y >= 0 && x < view.width && y < view.height; }
+
+// Whether x,y,w,h reaches past the safe area on any side.
+bool crosses(int32_t x, int32_t y, int32_t w, int32_t h, View view) {
+  return x < 0 || y < 0 || x + w > view.width || y + h > view.height;
+}
+
+// Runs `draw` with the target clipped to `vis` within the clip already set
+// (the app's, inside the firmware's), then restores that clip. False, with
+// nothing drawn, when the target cannot clip.
+template <typename Draw>
+bool underClip(DrawTarget& target, Rect vis, Draw draw) {
+  const Rect prev = target.clipRect();
+  const Rect both = intersect(vis, prev);
+  if (!target.setClipRect(both)) return false;
+  if (!both.empty()) draw();
+  target.setClipRect(prev);
+  return true;
+}
+
+// The corners a cut leaves whole: one on an edge the safe area cut would be a
+// false rounded corner at the panel's edge, so it is drawn square.
+uint8_t wholeCorners(int32_t x, int32_t y, int32_t w, int32_t h, View view) {
+  uint8_t keep = CornersAll;
+  if (x < 0) keep &= ~(CornerTopLeft | CornerBottomLeft);
+  if (y < 0) keep &= ~(CornerTopLeft | CornerTopRight);
+  if (x + w > view.width) keep &= ~(CornerTopRight | CornerBottomRight);
+  if (y + h > view.height) keep &= ~(CornerBottomLeft | CornerBottomRight);
+  return keep;
+}
+
+// A box in app coordinates, both ends included, in 64 bits.
+struct Box {
+  int64_t x0, y0, x1, y1;
+};
+
+// The safe area grown by `by` on every side (shrunk, for a negative `by`).
+Box around(View view, int64_t by) { return Box{-by, -by, view.width - 1 + by, view.height - 1 + by}; }
+
+// n / d rounded to the nearest whole number, halves away from zero; d > 0.
+int64_t nearest(int64_t n, int64_t d) { return n >= 0 ? (2 * n + d) / (2 * d) : -((-2 * n + d) / (2 * d)); }
+
+// The app rect cut to the safe area grown by `by`, in panel coordinates. A
+// shape whose curves and stroke lie within `by` of their own edges draws the
+// same on the safe area from the cut rect as from the whole one, and the SDK
+// never walks more than the panel plus `by` round it, however big the rect.
+Rect trimmed(int32_t x, int32_t y, int32_t w, int32_t h, View view, int64_t by) {
+  const Box box = around(view, by);
+  const int64_t left = x > box.x0 ? x : box.x0, top = y > box.y0 ? y : box.y0;
+  const int64_t right = int64_t{x} + w < box.x1 + 1 ? int64_t{x} + w : box.x1 + 1;
+  const int64_t bottom = int64_t{y} + h < box.y1 + 1 ? int64_t{y} + h : box.y1 + 1;
+  return Rect{static_cast<int16_t>(left + view.originX), static_cast<int16_t>(top + view.originY),
+              static_cast<int16_t>(right - left), static_cast<int16_t>(bottom - top)};
+}
+
+// How far past the safe area a rect must reach for a cut to change nothing:
+// twice the radius the SDK would draw (so a cut rect is never small enough
+// to round less), plus the stroke.
+int64_t reach(int32_t w, int32_t h, uint8_t radius, int32_t stroke) {
+  const int32_t half = (w < h ? w : h) / 2;
+  return 2 * (radius < half ? radius : half) + stroke + 2;
+}
+
+uint8_t radiusOf(uint32_t radius) { return static_cast<uint8_t>(radius > 255 ? 255 : radius); }
+
+void fillRound(DrawTarget& target, View screen, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t color,
+               uint32_t radius, uint32_t corners) {
+  const Rect vis = clip(x, y, w, h, screen);
+  if (vis.empty()) return;
+  const uint8_t r = radiusOf(radius);
+  const auto keep = static_cast<uint8_t>(corners & CornersAll);
+  if (r == 0 || !crosses(x, y, w, h, screen)) return target.fill(vis, paint(color), r, keep);
+  const Rect cut = trimmed(x, y, w, h, screen, reach(w, h, r, 0));
+  if (underClip(target, vis, [&] { target.fill(cut, paint(color), r, keep); })) return;
+  target.fill(vis, paint(color), r, keep & wholeCorners(x, y, w, h, screen));
+}
+
+void strokeRound(DrawTarget& target, View screen, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t color,
+                 uint32_t width, uint32_t radius, uint32_t corners) {
+  if (w <= 0 || h <= 0) return;
+  const int32_t wide = width < 1 ? 1 : width > 255 ? 255 : static_cast<int32_t>(width);
+  // As wide as half a side, the outline is the whole shape, as Canvas promises.
+  if (wide >= w - w / 2 || wide >= h - h / 2) return fillRound(target, screen, x, y, w, h, color, radius, corners);
+  const Rect vis = clip(x, y, w, h, screen);
+  if (vis.empty()) return;
+  const uint8_t r = radiusOf(radius);
+  const auto keep = static_cast<uint8_t>(corners & CornersAll);
+  const auto stroke = static_cast<uint8_t>(wide);
+  if (!crosses(x, y, w, h, screen)) return target.stroke(vis, paint(color), stroke, r, keep);
+  const Rect cut = trimmed(x, y, w, h, screen, reach(w, h, r, wide));
+  if (underClip(target, vis, [&] { target.stroke(cut, paint(color), stroke, r, keep); })) return;
+  // No clip: the four sides as bands, each cut to the safe area, so no false
+  // edge runs along a cut side. Its rounded corners are drawn square.
+  const int32_t bands[4][4] = {{x, y, w, wide},
+                               {x, y + h - wide, w, wide},
+                               {x, y + wide, wide, h - 2 * wide},
+                               {x + w - wide, y + wide, wide, h - 2 * wide}};
+  for (const auto& b : bands)
+    if (const Rect band = clip(b[0], b[1], b[2], b[3], screen); !band.empty()) target.fill(band, paint(color));
+}
+
+// Cuts the segment to `box` (Liang-Barsky: both ends worked out from the
+// original ones, rounded to nearest, so a steep line is never lost to
+// rounding); false when none of it is inside. Every product fits 64 bits.
+bool cutSegment(int64_t& ax, int64_t& ay, int64_t& bx, int64_t& by, Box box) {
+  const int64_t dx = bx - ax, dy = by - ay;
+  // The kept part runs from t = n0/d0 to t = n1/d1 of the way, d > 0.
+  int64_t n0 = 0, d0 = 1, n1 = 1, d1 = 1;
+  const int64_t p[4] = {-dx, dx, -dy, dy};
+  const int64_t q[4] = {ax - box.x0, box.x1 - ax, ay - box.y0, box.y1 - ay};
+  for (int i = 0; i < 4; i++) {
+    if (p[i] == 0) {
+      if (q[i] < 0) return false;
+      continue;
+    }
+    // t = q / p, kept as a fraction with a positive denominator.
+    const int64_t n = p[i] < 0 ? -q[i] : q[i], d = p[i] < 0 ? -p[i] : p[i];
+    if (p[i] < 0) {
+      if (n * d0 > n0 * d) n0 = n, d0 = d;
+    } else if (n * d1 < n1 * d) {
+      n1 = n, d1 = d;
+    }
+  }
+  if (n0 * d1 > n1 * d0) return false;
+  const int64_t x0 = ax, y0 = ay;
+  ax = x0 + nearest(dx * n0, d0), ay = y0 + nearest(dy * n0, d0);
+  bx = x0 + nearest(dx * n1, d1), by = y0 + nearest(dy * n1, d1);
+  return true;
+}
+
+Point panel(int64_t x, int64_t y, View view) {
+  return Point{static_cast<int16_t>(x + view.originX), static_cast<int16_t>(y + view.originY)};
+}
+
+void drawLine(DrawTarget& target, View screen, int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint32_t width,
+              uint32_t color) {
+  if (screen.width <= 0 || screen.height <= 0) return;
+  const auto wide = static_cast<uint8_t>(width < 1 ? 1 : width > 8 ? 8 : width);
+  // The SDK's brush reaches `half` past the line on every side.
+  const int64_t half = wide / 2;
+  int64_t ax = x0, ay = y0, bx = x1, by = y1;
+  const Box inner = around(screen, -half);
+  const auto within = [&](int64_t x, int64_t y) { return x >= inner.x0 && x <= inner.x1 && y >= inner.y0 && y <= inner.y1; };
+  if (within(ax, ay) && within(bx, by)) return target.line(panel(ax, ay, screen), panel(bx, by, screen), wide, paint(color));
+  // A target that clips draws it cut just outside the safe area, under the
+  // clip; one that cannot, cut where its brush stays inside.
+  int64_t gx0 = ax, gy0 = ay, gx1 = bx, gy1 = by;
+  const bool shows = cutSegment(gx0, gy0, gx1, gy1, around(screen, half + 2));
+  if (!shows) return;
+  if (underClip(target, areaOf(screen),
+                [&] { target.line(panel(gx0, gy0, screen), panel(gx1, gy1, screen), wide, paint(color)); }))
+    return;
+  if (inner.x0 <= inner.x1 && inner.y0 <= inner.y1 && cutSegment(ax, ay, bx, by, inner))
+    target.line(panel(ax, ay, screen), panel(bx, by, screen), wide, paint(color));
+}
+
+// Cuts the triangle to `box` (Sutherland-Hodgman, crossings from the edge's
+// own ends, rounded to nearest) and draws what is left as a fan: at most
+// seven corners, so five triangles.
+void cutTriangle(DrawTarget& target, View screen, const int32_t (&corners)[3][2], uint32_t color, Box box) {
+  int64_t poly[9][2], next[9][2];
+  int n = 3;
+  for (int i = 0; i < 3; i++) poly[i][0] = corners[i][0], poly[i][1] = corners[i][1];
+  // Edges as (axis, bound, keep below).
+  const int64_t edges[4][3] = {{0, box.x0, 0}, {0, box.x1, 1}, {1, box.y0, 0}, {1, box.y1, 1}};
+  for (const auto& e : edges) {
+    const int axis = static_cast<int>(e[0]);
+    const auto in = [&](const int64_t* p) { return e[2] ? p[axis] <= e[1] : p[axis] >= e[1]; };
+    int m = 0;
+    // A corner on the edge comes back as its own crossing: kept once.
+    const auto keep = [&](int64_t x, int64_t y) {
+      if (m && next[m - 1][0] == x && next[m - 1][1] == y) return;
+      next[m][0] = x, next[m][1] = y, m++;
+    };
+    for (int i = 0; i < n; i++) {
+      const int64_t* p = poly[i];
+      const int64_t* q = poly[(i + 1) % n];
+      if (in(p)) keep(p[0], p[1]);
+      if (in(p) != in(q)) {
+        const int other = 1 - axis;
+        int64_t cut[2];
+        cut[axis] = e[1];
+        const int64_t d = q[axis] - p[axis];
+        const int64_t n2 = (q[other] - p[other]) * (e[1] - p[axis]);
+        cut[other] = p[other] + (d > 0 ? nearest(n2, d) : nearest(-n2, -d));
+        keep(cut[0], cut[1]);
+      }
+    }
+    if (m > 1 && next[m - 1][0] == next[0][0] && next[m - 1][1] == next[0][1]) m--;
+    n = m;
+    for (int i = 0; i < n; i++) poly[i][0] = next[i][0], poly[i][1] = next[i][1];
+    if (n < 3) return;
+  }
+  for (int i = 1; i + 1 < n; i++)
+    target.triangle(panel(poly[0][0], poly[0][1], screen), panel(poly[i][0], poly[i][1], screen),
+                    panel(poly[i + 1][0], poly[i + 1][1], screen), paint(color));
+}
+
+void drawTriangle(DrawTarget& target, View screen, const int32_t (&corners)[3][2], uint32_t color) {
+  if (screen.width <= 0 || screen.height <= 0) return;
+  bool all = true;
+  for (int i = 0; i < 3; i++) all = inside(corners[i][0], corners[i][1], screen) && all;
+  if (all) return target.triangle(pin(corners[0][0], corners[0][1], screen), pin(corners[1][0], corners[1][1], screen),
+                                  pin(corners[2][0], corners[2][1], screen), paint(color));
+  // A target that clips gets the triangle cut a little outside the safe
+  // area, where rounding the cut cannot show, and clips the rest exactly; one
+  // that cannot gets it cut to the safe area itself. Either way the SDK never
+  // sees a corner far off the panel: its loops would walk, or wrap, there.
+  if (underClip(target, areaOf(screen), [&] { cutTriangle(target, screen, corners, color, around(screen, 4)); }))
+    return;
+  cutTriangle(target, screen, corners, color, around(screen, 0));
+}
+
 TextStyle textStyle(uint32_t font, uint32_t align, uint32_t maxLines, uint32_t flags) {
   TextStyle st;
   st.font = static_cast<FontId>(font <= DSN_FONT_TITLE ? font : DSN_FONT_SMALL);
@@ -166,6 +387,8 @@ uint32_t drawBitmap(DrawTarget& target, View screen, int32_t x, int32_t y, int32
   const Rect vis = clip(x, y, w, h, screen);
   if (vis.empty() || format > DSN_BITMAP_BW || mode > DSN_BITMAP_STRETCH || rotation > 3 ||
       bw == 0 || bh == 0 || bw > INT16_MAX || bh > INT16_MAX || w > INT16_MAX || h > INT16_MAX ||
+      int64_t{x} + screen.originX < INT16_MIN || int64_t{y} + screen.originY < INT16_MIN ||
+      int64_t{x} + screen.originX + w > INT16_MAX || int64_t{y} + screen.originY + h > INT16_MAX ||
       static_cast<uint64_t>((bw + 7) / 8) * bh > dataLen)
     return static_cast<uint32_t>(-1);
   BitmapRef ref;
@@ -184,8 +407,10 @@ uint32_t drawBitmap(DrawTarget& target, View screen, int32_t x, int32_t y, int32
   const Rect full{static_cast<int16_t>(x + screen.originX), static_cast<int16_t>(y + screen.originY),
                   static_cast<int16_t>(w), static_cast<int16_t>(h)};
   const Rect prevClip = target.clipRect();
-  const bool clipped = target.setClipRect(vis);
-  target.bitmap(clipped ? full : vis, ref, bm, paint(color), static_cast<Rotation>(rotation));
+  const Rect both = intersect(vis, prevClip); // within the app's clip, not instead of it
+  const bool clipped = target.setClipRect(both);
+  if (!clipped) target.bitmap(vis, ref, bm, paint(color), static_cast<Rotation>(rotation));
+  else if (!both.empty()) target.bitmap(full, ref, bm, paint(color), static_cast<Rotation>(rotation));
   if (clipped) target.setClipRect(prevClip);
   return 0;
 }
