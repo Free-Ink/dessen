@@ -161,9 +161,9 @@ surface:
 | `dsn_clear()` | White the whole panel |
 | `dsn_refresh()` | Push the frame to the display |
 | `dsn_fill(x,y,w,h,color)` | Filled rect; `dsn_fill_round(...,radius,corners)` for rounded |
-| `dsn_stroke(x,y,w,h,color,width,radius,corners)` | Outlined rect |
+| `dsn_stroke(x,y,w,h,color,width,radius,corners)` | Outlined rect; a width of half the shorter side or more fills it |
 | `dsn_line(x0,y0,x1,y1,width,color)` | Line, width 1–8 |
-| `dsn_triangle(ax,ay,bx,by,cx,cy,color)` | Filled triangle |
+| `dsn_triangle(ax,ay,bx,by,cx,cy,color)` | Filled triangle. Any shape or line crossing the screen's edge is cut there |
 | `dsn_text(x,y,s)` | One line, small font, to the right edge (convenience) |
 | `dsn_text_box(x,y,w,h,s,len,font,align,max_lines,flags)` -> 0/-1 | Wrapped, aligned, bold/inverted text |
 | `dsn_measure_text(s,len,font,flags) -> u32` | `width<<16 \| height` before drawing |
@@ -310,10 +310,12 @@ A screen is three bands inside one side margin:
   padding and then a taller band, which leaves a wide empty strip above the
   title. Do not use it. (The panel's safe area still adds its own inset above
   everything an app draws; that is the device's, not yours to remove.)
-- **A pushed screen's bar has a rule under it**, across the full width, and a
-  back arrow before the title. xpui's header has no way back in it, so the
-  app's root view draws the bar: see `Bare::pushed` in
-  `apps/xpui/nook/src/view.rs`.
+- **Every screen's bar has a rule under it**, across the full width (on e-paper
+  a title with nothing under it does not read as a title; xpui's
+  `NavigationScreen::bar_rule(false)` drops it for a screen that needs to).
+  A pushed screen's bar also has a back arrow before the title. xpui's header
+  has no way back in it, so the app's root view draws the bar: see
+  `Bare::pushed` in `apps/xpui/nook/src/view.rs`.
 - **The back arrow is drawn in three 3 px strokes** (`paint::back_arrow`), half
   the bar's height long. xpui's own chevron icon is one pixel thin and
   looks faint beside bold type; do not use it for this.
@@ -391,7 +393,7 @@ A screen is three bands inside one side margin:
 ### Before calling a screen done
 
 - [ ] Bar, content, line; one margin; no host title band.
-- [ ] A pushed screen has a back arrow and a rule under its bar, and Back pops it.
+- [ ] Every bar has a rule under it; a pushed screen has a back arrow, and Back pops it.
 - [ ] One primary button at most; destructive actions ask.
 - [ ] No label is cut off on a 480 px wide screen.
 - [ ] State is visible on the thing itself.

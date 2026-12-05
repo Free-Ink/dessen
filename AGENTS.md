@@ -198,7 +198,8 @@ checklist, is [`docs/writing-apps.md`](docs/writing-apps.md#screen-standards);
    title band when the bar says where you are.
 2. **The bar says where you are and what you can do.** Root screen: a bold
    label and detail on the left. Pushed screen: a **back arrow** (three 3 px
-   strokes, not xpui's thin chevron), its title, and a rule under the bar.
+   strokes, not xpui's thin chevron) and its title. Every screen has a rule
+   under the bar, unless the screen has a reason to go without it.
    Both start 8 px from the top; do not use xpui's taller `NavigationScreen`
    header. Actions on the right as outlined capsules, at most three, `?` last.
 3. **Navigation is a stack.** A second page is a pushed screen
