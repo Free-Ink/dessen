@@ -12,7 +12,7 @@ walk page2-focus-more fs=readstats : n n n n n
 walk walk-all fs=readstats : n n n n n n n n n n
 walk back-to-page1 fs=readstats : ^ b
 walk leave fs=readstats : b
-walk tap-empty-turns fs=readstats board=touch expect="2/" : t50%,99%
+walk tap-empty-turns fs=readstats board=touch expect="2/" : t99%,50%
 walk open-book fs=readstats : c
 walk open-settings fs=readstats board=touch : ^ @Settings
 walk open-home fs=readstats : n n c

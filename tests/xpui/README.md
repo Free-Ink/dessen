@@ -187,7 +187,7 @@ starts at 8 px, not 9.
 
 | Name | Checks |
 | --- | --- |
-| `bar` | The bar starts 8 px from the top and is a body line + 16 px tall; a `pushed` screen has a back arrow (three 3 px strokes) and a rule under the bar |
+| `bar` | The bar starts 8 px from the top and is a body line + 16 px tall; a `pushed` screen has a back arrow (three 3 px strokes) and a rule under the bar (root screens have one too, but the check does not require it) |
 | `taps` | Buttons (capsules) are at least the bar's height and 8 px apart, and none is within 2 px of a rule |
 | `actions` | At most three actions in the bar, at most one solid (primary) button |
 
