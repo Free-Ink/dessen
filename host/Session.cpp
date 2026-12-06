@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <random>
 #include <sstream>
 
 #include "Manifest.h"
@@ -17,7 +18,12 @@ namespace {
 // same numbers.
 uint32_t seed = 0;
 uint32_t seeded() { return seed ^= seed << 13, seed ^= seed >> 17, seed ^= seed << 5; }
-uint32_t osRandom() { return arc4random(); }
+// The system's random numbers. std::random_device, not arc4random: glibc has
+// arc4random only from 2.36, and dsn's Linux release builds on 2.35.
+uint32_t osRandom() {
+  static std::random_device device;
+  return device();
+}
 
 }  // namespace
 
