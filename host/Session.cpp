@@ -1,0 +1,143 @@
+#include "Session.h"
+
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <sstream>
+
+#include "Manifest.h"
+
+namespace dessen {
+namespace {
+
+// The binding takes a plain function for its random numbers, so the seed is
+// here; each session sets it as it starts, so every run of a walk draws the
+// same numbers.
+uint32_t seed = 0;
+uint32_t seeded() { return seed ^= seed << 13, seed ^= seed >> 17, seed ^= seed << 5; }
+uint32_t osRandom() { return arc4random(); }
+
+}  // namespace
+
+Session::Session(const RunConfig& config)
+    : input(config.echo ? stdin : nullptr), config_(config), mem_(1u << 20, 0),
+      services_(config.fsRoot, "/app", config.netRoot) {
+  screen_.width = config.width, screen_.height = config.height;
+  screen_.hasTouch = config.hasTouch, screen_.hasButtons = config.hasButtons;
+  target_.echo = config.echo;
+  target_.detail = config.detail;
+  services_.input = &input;
+  services_.onDescribe = [this](const std::string& line) { target_.add(line); };
+  services_.fixedNow = config.now;
+  if (config.hints) services_.hintHeight = 40;
+  services_.fakeCovers = config.covers;
+}
+
+void Session::emit(const std::string& line) {
+  if (config_.echo) puts(line.c_str());
+  else target_.ops.push_back(line);
+}
+
+int Session::start() {
+  FILE* f = fopen(config_.image.c_str(), "rb");
+  // As perror() words it: the runner printed it so before the session.
+  if (!f) return error_ = config_.image + ": " + strerror(errno), ended_ = true, 2;
+  const size_t len = fread(mem_.data(), 1, mem_.size(), f);
+  const bool whole = feof(f);
+  fclose(f);
+  if (!whole) return error_ = "image larger than 1048576 bytes", ended_ = true, 2;
+
+  std::string manifest = config_.manifest;
+  if (manifest.empty()) {
+    const size_t slash = config_.image.rfind('/');
+    manifest = (slash == std::string::npos ? std::string() : config_.image.substr(0, slash + 1)) + "manifest.json";
+    if (!std::ifstream(manifest)) manifest.clear();
+  }
+  if (!manifest.empty()) {
+    std::ifstream in(manifest);
+    if (!in) return error_ = manifest + ": " + strerror(errno), ended_ = true, 2;
+    std::stringstream text;
+    text << in.rdbuf();
+    unsigned needs = 0;
+    if (!parseRequires(text.str(), needs))
+      return error_ = manifest + ": \"requires\" is not a list of words", ended_ = true, 2;
+    if (!meets(needs, screen_.hasTouch, screen_.hasButtons, config_.psram))
+      return error_ = manifest + ": this board cannot drive the app", ended_ = true, 103;
+  }
+
+  if (!host_.load(mem_.data(), static_cast<uint32_t>(len), static_cast<uint32_t>(mem_.size())))
+    return error_ = "not a valid dessen app", ended_ = true, 2;
+  seed = config_.seed | (config_.seed ? 1 : 0);
+  host_.setRandom(config_.seed ? seeded : osRandom);
+  host_.setServices(&services_);
+  if (config_.snapshot) {
+    snapshot_ = std::make_unique<Snapshot>(screen_.width, screen_.height);
+    target_.also = &snapshot_->target;
+    if (config_.detail)
+      emit("# line heights " + std::to_string(lineHeight(0)) + " " + std::to_string(lineHeight(1)) + " " +
+           std::to_string(lineHeight(2)));
+  }
+  return 0;
+}
+
+void Session::run() {
+  while (!ended_) {
+    if (waiting_) {
+      const int c = input.get();
+      if (c == EOF) {
+        // The runner stops here; a test may add more events and run again.
+        if (config_.echo) ended_ = true;
+        return;
+      }
+      waiting_ = false;
+      in_.confirm = c == 'c', in_.back = c == 'b', in_.prev = c == 'p', in_.next = c == 'n';
+      if ((c == 't' || c == 'T') && input.point(in_.touchX, in_.touchY))
+        in_.touchReleased = true, in_.longPress = c == 'T';
+      if (c == '^') swipe_ = FreeInkHost::SwipeUp;
+      if (c == 'v') swipe_ = FreeInkHost::SwipeDown;
+      if (c == '<') swipe_ = FreeInkHost::SwipeLeft;
+      if (c == '>') swipe_ = FreeInkHost::SwipeRight;
+    }
+    const State state = host_.step(target_, screen_, in_, swipe_, 1000000);
+    in_ = {}, swipe_ = FreeInkHost::SwipeNone;
+    if (host_.takeRefreshRequest()) {
+      emit("refresh");
+      if (snapshot_) snapshot_->refreshed();
+    }
+    if (state == State::Launch) {
+      char note[DSN_BOOK_PATH_MAX + 32];
+      if (host_.launch() == Launch::Home) {
+        snprintf(note, sizeof note, "[launch home %d]", host_.launchHomeDest());
+      } else {
+        const char* k = host_.launch() == Launch::Reader     ? "reader"
+                        : host_.launch() == Launch::Settings ? "settings"
+                        : host_.launch() == Launch::App      ? "app"
+                                                             : "browser";
+        snprintf(note, sizeof note, "[launch %s %s]", k, host_.launchPath());
+      }
+      emit(note);
+      ended_ = true;
+      return;
+    }
+    if (state == State::Exited && config_.detail) emit("[exit " + std::to_string(host_.exitCode()) + "]");
+    if (state == State::Exited || state == State::Faulted) {
+      if (state == State::Faulted) {
+        char fault[64];
+        snprintf(fault, sizeof fault, "FAULT at 0x%08x (pc 0x%08x)", host_.vm().fault_addr, host_.vm().pc);
+        error_ = fault;
+      }
+      ended_ = true;
+      return;
+    }
+    if (state == State::Waiting) waiting_ = true;
+  }
+}
+
+int Session::status() const {
+  if (host_.state() == State::Faulted) return host_.vm().fault_addr != host_.vm().pc ? 101 : 102;
+  return host_.state() == State::Exited ? host_.exitCode() & 0xff : 0;
+}
+
+}  // namespace dessen

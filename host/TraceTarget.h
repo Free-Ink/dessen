@@ -49,7 +49,7 @@ struct TraceTarget final : freeink::ui::DrawTarget {
     return true;
   }
   // detail: print every argument, in a fixed order, for the screen tests
-  // (tools/screen_test.py, DESSEN_TRACE=detail). Off, the short format the
+  // (dsn's runtime, DESSEN_TRACE=detail). Off, the short format the
   // tests in freeink/test_host.cpp and the Makefile greps read.
   bool detail = false;
   static std::string n(int v) { return std::to_string(v); }
