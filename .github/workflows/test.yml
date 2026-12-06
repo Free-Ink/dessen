@@ -53,9 +53,9 @@ jobs:
       # and clippy for `make lint`.
       - name: Install Rust
         run: |
-          rustup toolchain install 1.97.1 --profile minimal --target riscv32im-unknown-none-elf \
+          rustup toolchain install 1.100.1 --profile minimal --target riscv32im-unknown-none-elf \
             --component rustfmt,clippy
-          rustup default 1.97.1
+          rustup default 1.100.1
 
       - uses: actions/cache@v4
         with:
