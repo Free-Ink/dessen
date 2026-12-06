@@ -588,6 +588,28 @@ buttons, no touch) and `DESSEN_MANIFEST=apps/<app>.json` the manifest to check;
 a `manifest.json` beside the image is checked too. When the board falls short,
 the runner exits with 103 instead of starting the app.
 
+## What a store lists
+
+A manifest can also say what a store will list the app by. The firmware's menu
+ignores these keys.
+
+```json
+{ "title": "Sketch", "description": "Draw with a finger",
+  "id": "org.example.sketch", "version": "1.0.0", "website": "https://example.org/sketch",
+  "authors": ["Ana Lima <ana@example.org>"], "contributors": ["Bo Chen"],
+  "icon": "icon.png" }
+```
+
+- **`id`:** reverse-DNS, and it never changes.
+- **`version`:** written as Cargo writes one.
+- **`website`:** the app's own page.
+- **`authors` and `contributors`:** people written as Cargo's `authors` were,
+  `"Name <email>"` or `"Name"`. Contributors are the people who helped later.
+- **`icon`:** a 64×64 PNG beside the manifest, in black, white and two greys.
+
+None of these keys is needed. The Dessen CLI's `dsn check` holds each one
+present to what it should be (its `docs/dsn.md`, "The manifest").
+
 ## Getting it onto a device
 
 ```sh
