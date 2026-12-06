@@ -1,7 +1,6 @@
 # `make test` on every pull request and every push to master: the VM, the
-# binding, the C and Rust apps, and the xpui apps' screen and unit tests
-# (tests/xpui/README.md). When a screen test fails, the diff images are
-# uploaded as the `screen-diffs` artifact.
+# binding, the runner, and the C and Rust apps.
+# The xpui apps and their screen tests are in the dessen-apps repository.
 name: test
 
 on:
@@ -27,7 +26,7 @@ jobs:
           path: dessen
 
       # The SDK commit the binding was last reviewed against (make sync-accept).
-      # It also draws the screen-test pictures, so the goldens are made with it.
+      # It also draws the runner's pictures, so apps' goldens are made with it.
       - name: Read the FreeInk SDK pin
         id: sdk
         run: echo "sha=$(tr -d '[:space:]' < dessen/abi/.freeink-sync)" >> "$GITHUB_OUTPUT"
@@ -49,11 +48,13 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends \
             gcc-riscv64-unknown-elf libssl-dev zlib1g-dev
 
-      # The pin of apps/xpui/rust-toolchain.toml, as the default too, because
-      # the Makefile checks the default toolchain for the riscv32im target.
+      # The Rust apps and the Rust SDK, as the default toolchain, because the
+      # Makefile checks the default toolchain for the riscv32im target; rustfmt
+      # and clippy for `make lint`.
       - name: Install Rust
         run: |
-          rustup toolchain install 1.97.1 --profile minimal --target riscv32im-unknown-none-elf
+          rustup toolchain install 1.97.1 --profile minimal --target riscv32im-unknown-none-elf \
+            --component rustfmt,clippy
           rustup default 1.97.1
 
       - uses: actions/cache@v4
@@ -62,24 +63,17 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             dessen/build/rust
-            dessen/build/xpui
-            dessen/build/xpui-unit
-          key: cargo-${{ runner.os }}-${{ hashFiles('dessen/**/Cargo.lock', 'dessen/**/rust-toolchain.toml') }}
+          key: cargo-${{ runner.os }}-${{ hashFiles('dessen/sdk/rust/Cargo.toml') }}
           restore-keys: cargo-${{ runner.os }}-
 
-      # XPUI_LOCKED: build the xpui commits in the committed Cargo.lock, the
-      # ones the goldens were drawn with, and fail if a Cargo.toml changed
-      # without its lockfile. RISCV: Ubuntu's RV32 GCC; a Mac uses PlatformIO's (the
-      # Makefile's default), so run plain `make test` there.
+      # RISCV: Ubuntu's RV32 GCC; a Mac uses PlatformIO's (the Makefile's
+      # default), so run plain `make test` there.
       - name: make test
         working-directory: dessen
-        run: make RISCV=riscv64-unknown-elf- XPUI_LOCKED=--locked test
+        run: make RISCV=riscv64-unknown-elf- test
 
-      - name: Upload the screen diffs
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: screen-diffs
-          path: dessen/build/screen-diffs/
-          if-no-files-found: ignore
-          retention-days: 14
+      # rustfmt and clippy on the Rust SDK and the files apps include!
+      # (rustfmt.toml; `make fmt` formats).
+      - name: make lint
+        working-directory: dessen
+        run: make lint
