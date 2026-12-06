@@ -170,6 +170,7 @@ surface:
 | `dsn_line_height(font) -> px` | Line height of a font |
 | `dsn_bitmap(x,y,w,h,data,len,bw,bh,format,mode,color,rotation)` -> 0/-1 | 1-bit image |
 | `dsn_set_clip(x,y,w,h)` -> 0/error | Limit every later draw to a rectangle, until the next call; a negative width lifts it. Kept between events, never applied to the firmware's own drawing |
+| `dsn_describe(x, y, w, h, report, len)` -> 0/error | Says what the app drew in a rectangle, for tests: `"kind\nlabel\nkey=value..."`. A device ignores it; the desktop records it and refuses a malformed report with -1. See [Describing what you drew](#describing-what-you-drew) |
 | `dsn_button_hints(labels, len)` -> 0/error | The host draws its own button hints: back, confirm, previous, next, one per line (empty: none). Nothing where `hint_height` is 0; -1 for over four lines, a control byte, or a label over `DSN_HINT_LABEL_MAX` bytes |
 | `dsn_recent_shelf(first,count,list,len)` -> bytes or error | Recently opened books first, then recently added books. Use a zero-based `first` and a `count` up to `DSN_SHELF_PAGE_MAX`. Each row is `path<TAB>title<TAB>author<TAB>-1<LF>` or a blank line for an unreadable entry. Zero means end of shelf. |
 
@@ -268,8 +269,8 @@ few rules keep spacing honest. `apps/home.c` follows all of them.
 
 Every screen of every app follows these, whatever language it is written in.
 They are what makes an app feel like part of the device rather than a demo.
-[`apps/xpui/nook`](../apps/xpui/nook) (Book Nook) is the reference: its
-`view.rs` lays out both of its screens this way.
+Book Nook ([`apps/xpui/nook`](https://github.com/Free-Ink/dessen-apps/tree/main/apps/xpui/nook) in dessen-apps) is the
+reference: its `view.rs` lays out both of its screens this way.
 
 ### Anatomy: bar, content, line
 
@@ -315,7 +316,7 @@ A screen is three bands inside one side margin:
   `NavigationScreen::bar_rule(false)` drops it for a screen that needs to).
   A pushed screen's bar also has a back arrow before the title. xpui's header
   has no way back in it, so the app's root view draws the bar: see
-  `Bare::pushed` in `apps/xpui/nook/src/view.rs`.
+  `Bare::pushed` in nook's `src/view.rs` (dessen-apps).
 - **The back arrow is drawn in three 3 px strokes** (`paint::back_arrow`), half
   the bar's height long. xpui's own chevron icon is one pixel thin and
   looks faint beside bold type; do not use it for this.
@@ -401,11 +402,10 @@ A screen is three bands inside one side margin:
 - [ ] State is visible on the thing itself.
 - [ ] Looked at in the simulator, at the smallest and largest board.
 - [ ] `make test` drives it: a tap that opens each screen, and the way back. For
-      an xpui app that is a walk per screen in `tests/xpui/<app>.scenarios`
-      (with `expect=` text that proves it got there),
-      and the standards it meets on its `standards =` line
-      ([tests/xpui/README.md](../tests/xpui/README.md)).
-- [ ] Heap and stack measured with every screen open (`make xpui-peaks`).
+      an xpui app (in dessen-apps) that is a walk per screen in
+      `tests/xpui/<app>.scenarios` (with `expect=` text that proves it got
+      there), and the standards it meets on its `standards =` line.
+- [ ] Heap and stack measured with every screen open (`make peaks` in dessen-apps).
 
 ## Constraints to design around
 
@@ -436,23 +436,70 @@ in this repo:
 
 Wire either into the `test:` target so `make test` covers your app.
 
-The xpui apps have their own net, for changing how they draw without changing
-what they show ([tests/xpui/README.md](../tests/xpui/README.md)):
+An app can also have **screen tests**: walks through every screen, at three
+screen sizes, drawn by this repository's runner (compiled into `dsn`) with
+FreeInk's own framebuffer target and real fonts, and checked against the
+screen standards and the rules every screen keeps. At 480×800 each screen's
+picture and the position of every text and button are also compared with
+committed goldens, within 1 px. They are `dsn test`, from the
+[Dessen CLI](https://github.com/Free-Ink/dessen-cli), with
+a GitHub Action an app's own repository runs them with; its
+`docs/scenarios.md` is the reference. The xpui apps in dessen-apps are tested
+this way, with unit tests on the host for their logic.
 
-3. **Screen tests:** walks through every screen, at three screen sizes, drawn
-   with FreeInk's own framebuffer target and real fonts, and checked against
-   the screen standards and the rules every screen keeps. At 480×800 each
-   screen's picture and the position of every text and button are also
-   compared with committed goldens, within 1 px
-   (`make xpui-screens`; `make xpui-bless` after a deliberate change;
-   `make xpui-standards` for what each app still breaks).
-4. **Unit tests on the host:** the apps' logic, compiled from their own files
-   against a scriptable stand-in for the SDK (`make xpui-unit`).
+### Describing what you drew
 
-A new xpui app ships with both. The steps (a walk per screen, `expect=`,
-looking at every golden before committing it) are in
-[tests/xpui/README.md](../tests/xpui/README.md#testing-a-new-xpui-app-checklist);
-what CI needs to run them is under [In CI](../tests/xpui/README.md#in-ci).
+A test can find a text or a button from the draw calls alone, but not what a
+toggle's state is, which shapes make one slider, or that a grid is a grid.
+`dsn_describe` lets an app (or the toolkit it uses) say so, in any language:
+
+```c
+static const char report[] = "toggle\nWi-Fi\nstate=on";
+dsn_describe(x, y, w, h, report, sizeof report - 1);
+```
+
+```rust
+dsn_describe(x, y, w, h, b"toggle\nWi-Fi\nstate=on");
+```
+
+```zig
+_ = dsn.describe(x, y, w, h, "toggle\nWi-Fi\nstate=on");
+```
+
+The report is lines: a **kind** (one word of `a-z 0-9 - _`, at most 24
+bytes: `text`, `button`, `toggle`, `progress`, any word your app needs), a
+**label** (what a reader would call it, at most 200 bytes; empty or left out
+when there is none), then **properties**, one `key=value` a line (a key is a
+word like the kind, a value at most 100 bytes, at most 16 of them, no key
+twice). Everything is printable text, at most `DSN_DESCRIBE_MAX` (512) bytes
+in all; the limits are in `sdk/dessen_abi.h`.
+
+On a device the call does nothing and returns 0: it costs the firmware a
+dispatch entry and nothing else, and draws nothing. The desktop runner checks
+the report, refuses a malformed one with `DSN_ERR_INVALID` (-1), so a test run
+shows it, and records a good one in the trace with its rectangle, cut to the
+screen like a draw:
+
+```
+describe 40,100 120x50 toggle state=on | Wi-Fi
+```
+
+`dsn test` (the screen tests, in the Dessen CLI) reads these alongside the
+draw calls; the screen tests' checks can name what was described.
+Report each thing a reader sees once, where it is drawn, after drawing it;
+layout that shows nothing needs no report.
+
+An xpui app gets this for free in its test build (built with xpui's `inspect`
+feature): every xpui component reports itself. What an app draws itself it reports with `xpui::describe!`,
+which a shipped build compiles to nothing, arguments and all:
+
+```rust
+xpui::describe!("button", rect, "New", "style" => "bordered");
+```
+
+nook ([`apps/xpui/nook`](https://github.com/Free-Ink/dessen-apps/tree/main/apps/xpui/nook) in dessen-apps) is the worked
+example: its bookcase is one `grid` whose properties are its cubbies and
+numbers.
 
 The desktop runner takes, besides the keys and taps above, `T<x>,<y>;` (a
 long press) and `^ v < >` (swipes). `DESSEN_TRACE=detail` prints every argument
@@ -603,8 +650,7 @@ in all three languages, with the ABI's arg-packing handled for you:
   [`build.zig`](../build.zig). zls reads the same file, so `dsn.*` resolves in the editor.
 
 Rust is part of the normal build: `make test` builds and checks the Rust apps
-(and the xpui ones below) along with the C ones, and `make sd` stages them
-(`hello_rs/`, `readstats/`, `<name>_xpui/`). Both stop with the install command
+along with the C ones, and `make sd` stages them (`hello_rs/`, `readstats/`). Both stop with the install command
 if the riscv32im target is missing; `make test RUST=no` / `make sd RUST=no`
 leaves Rust out. Zig is staged as `hello_zig/` whenever Zig is installed. To
 pick the staged apps by hand, pass `make sd SD_LANG_APPS="hello_rs"`, or
@@ -658,144 +704,14 @@ tests.
 
 ### Apps built with xpui
 
-[`apps/xpui/`](../apps/xpui) holds Rust versions of hello, dice, Lights Out,
-Sudoku and the three home launchers (minimal, Recents and Reading Stats),
-plus Book Nook, a touch-only shelf puzzle that exists only here, written against
-[xpui](https://github.com/XPUI-Framework/xpui-framework) and drawn through its
-dessen backend, `xpui-dessen` (in xpui-backends). The C apps stay; these are
-parallel versions. A screen is a type with `body()` and `update()`; xpui lays
-it out, draws the header, moves focus and routes taps, and the backend turns
-each dessen event into the input xpui polls. Button hints are the host's: the
-backend keeps `hint_height` clear and hands each action's label to
-`dsn_button_hints`, and the host draws them as its own screens do. A touch
-board reports no band, so it shows no hints and its content keeps that space.
-
-```rust
-#![no_std]
-#![no_main]
-#![forbid(unsafe_code)]
-
-use xpui::{App, NavigationScreen, Screen, Text, View, vstack};
-
-dessen::heap!(1024);
-dessen::stack!(2560);
-
-struct Hello;
-
-impl Screen for Hello {
-    type Message = ();
-    fn title(&self) -> Option<&'static str> { Some("Hello") }
-    fn body(&self) -> impl View<()> {
-        NavigationScreen::new(vstack![16; Text::new("Hello from xpui")])
-    }
-    fn update(&mut self, _message: ()) {}
-}
-
-fn app() -> App {
-    App::new(Hello)
-}
-
-xpui_dessen::main!(app); // returns when Back leaves the screen
-```
-
-**An app needs no `unsafe`.** `xpui_dessen::main!` writes the entry point the
-image's `_start` calls (a plain `dessen` app uses `dessen::main!(run)` for
-the same), installs the backend and runs the app, so every app in
-`apps/xpui/` and the shared `kit` crate carries `#![forbid(unsafe_code)]`.
-State too big for the stack and with no reason to be on the heap goes in a
-`dessen::ConstStaticCell`, which hands out `&'static mut` to its value once:
-
-```rust
-static STATS: dessen::ConstStaticCell<Stats> = dessen::ConstStaticCell::new(Stats::ZERO);
-let stats: &'static mut Stats = STATS.take().expect("taken once");
-```
-
-The apps build with `--cfg xpui_static_host` (in `apps/xpui/.cargo/config.toml`):
-xpui then calls the backend through named functions instead of a table of
-function pointers, so the linker drops every host method an app never calls
-(hello keeps 24 of 43). Without it every image carried all of them, about
-7 KB.
-
-Taps on the desktop runner need a board with touch: `DESSEN_BOARD=both`
-(or `touch`), since the default board has keys only and drops `t<x>,<y>;`.
-
-`make xpui` builds all eight into `build/<name>_xpui.bin` and checks each on the
-VM, the launchers with the same checks as their C and Rust versions; `make test`
-and `make sd` include them. Cargo fetches xpui and its dessen backend from
-git the first time, so that build needs the network.
-
-Each app asks only for the memory it uses, which matters on an ESP32-C3: the
-firmware needs the whole block in one piece of internal RAM, and on dessen the
-code is RAM too, since the VM loads the whole image. Each app's `main.rs` sets
-its heap with `dessen::heap!` and its stack with `dessen::stack!`, from the
-peaks measured on the VM (covers at full size, portrait screens up to
-1072×1448, keys and taps): the heap gets 40% or 512 bytes more, whichever is
-larger, and the stack 25% or 1 KB, rounded up to 256 bytes; `make xpui-peaks`
-measures them again and `make xpui-sizes` prints what each image asks for.
-`APP_MEM=65536` makes the link fail for an app past the 64 KB every dessen
-app must fit in.
-
-| App | Asks for | Code + data | Heap (peak) | Stack (deepest) |
-|---|---|---|---|---|
-| hello | 19.5 KB | 16.2 KB | 1.0 KB (0.3 KB) | 2.2 KB (1.2 KB) |
-| dice | 27.3 KB | 23.5 KB | 1.2 KB (0.6 KB) | 2.5 KB (1.4 KB) |
-| lightsout | 23.7 KB | 19.9 KB | 1.2 KB (0.6 KB) | 2.5 KB (1.4 KB) |
-| minimal | 25.2 KB | 20.7 KB | 1.8 KB (1.0 KB) | 2.8 KB (1.7 KB) |
-| sudoku | 30.3 KB | 23.1 KB | 1.8 KB (1.0 KB) | 5.5 KB (4.3 KB) |
-| nook (Book Nook) | 44.5 KB | 39.0 KB | 1.8 KB (1.0 KB) | 3.5 KB (2.3 KB) |
-| home (Recents) | 41.3 KB | 27.0 KB | 11.8 KB (8.4 KB) | 2.5 KB (1.4 KB) |
-| readstats | 61.4 KB | 43.5 KB | 9.2 KB (6.5 KB) | 6.0 KB (4.7 KB, importing) |
-
-About 15 KB of every image is xpui itself, its dessen backend and the chrome
-it draws; hello's own code is a few hundred bytes. What keeps the rest small:
-
-- **No `format!`.** It links Rust's formatting machinery, 3 to 5 KB of every
-  image that uses it. `kit::join!("Level ", level)` puts words and numbers
-  together without it.
-- **No interaction per cell.** xpui keeps 48 bytes for each one, so an
-  `xpui::CellGrid` declares one for the whole board and works out the cell
-  from where the tap landed.
-- **No 64-bit division.** It is a library routine on RV32, over a kilobyte;
-  the chrome scales its bars with a 32-bit long division instead, and the
-  apps keep their own arithmetic in 32 bits.
-- **Images go to the firmware as they are.** xpui's 1-bit images are already
-  dessen's `DSN_BITMAP_MASK` format, so the backend passes the app's bytes
-  straight to `dsn_bitmap`, with no copy.
-- **One buffer per cover.** `kit::Bitmap::cover` sizes its buffer from the
-  height asked for, decodes the cover in it, and cuts it down in place: the
-  SDK heap shrinks a block where it is, and grows one into free space right
-  after it, so neither needs room for a second copy.
-- **Reading Stats keeps titles in the log.** Its tally of 64 books holds each
-  title's offset in the session log, and reads back only the three it shows.
-
-Things to know:
-
-- **Back on the root screen ends the app.** A home launcher claims it in
-  `on_key` instead, as `minimal` does; Recents opens Files with it.
-- **The apps share `apps/xpui/kit`:** `kit::shelf` reads the recents
-  shelf, `kit::Bitmap` draws a cover or a bundled icon (dessen's 1-bit format),
-  `kit::text` and `kit::Face` place a line of text in a box in any of the
-  firmware's three faces, `kit::status` builds the clock/battery title, and
-  `kit::join!` builds strings.
-- **Covers load before the page draws.** The C Recents shows a page, then pops
-  each cover in on its own redraw; xpui only repaints after an event, so the
-  xpui version fetches a page's covers first (slow only the first time the
-  firmware decodes one).
-- **Custom drawing is a `View`.** The puzzles draw their boards with
-  `xpui::CellGrid`, which sizes square cells to the space given, paints each
-  through one closure and sends `on_cell_tap(index)` for a tap;
-  `kit::digit` draws seven-segment numbers.
-- **Keys reach the screen first** through `on_key`, so a game can claim Up,
-  Down and Confirm for its cursor. `kit::step` moves a cursor along a row with
-  Left/Right, when the board sends them, and through every cell with Up/Down.
-- **Clipping is real** through `dsn_set_clip`, so a `ScrollView` stays inside
-  its frame. A dialog's dimmed backdrop uses `DSN_SCRIM`, and dims only where
-  the firmware's renderer supports it.
-- **The apps build from git:** xpui, xpui-chrome and xpui-backends, each
-  from its `main` branch. To build against local checkouts instead, copy
-  `apps/xpui/.cargo/local.toml.example` to `local.toml` (git ignores it) and
-  fix its paths: `.cargo/config.toml` includes it when it exists. A patch only
-  replaces a branch that is on the remote, so push a branch before patching it.
+[xpui](https://github.com/XPUI-Framework/xpui-framework) is a Rust UI
+framework with a dessen backend, `xpui-dessen` (in xpui-backends): a screen is
+a type with `body()` and `update()`, and xpui lays it out, moves focus and
+routes taps. The xpui apps, Rust versions of hello, dice, Lights Out, Sudoku
+and the three home launchers plus Book Nook, live in the
+[dessen-apps](https://github.com/Free-Ink/dessen-apps) repository, with their screen and unit tests.
+Its [`docs/xpui-apps.md`](https://github.com/Free-Ink/dessen-apps/blob/main/docs/xpui-apps.md) is the guide to writing one: the
+entry point, memory, image size, and what keeps an image small.
 
 Freestanding **C++** works the same way. The one hard rule: target plain `im`,
 never `imc` — the VM only decodes 32-bit instructions, so a compressed

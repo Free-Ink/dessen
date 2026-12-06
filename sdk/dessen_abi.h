@@ -65,6 +65,16 @@ typedef struct {
 // dsn_button_hints(): one line per action, in this order, '\n' between them.
 // An empty or missing line means no hint for that action.
 #define DSN_HINT_LABEL_MAX 32  // bytes per label
+
+// dsn_describe(): what an app drew in a rectangle, for tests (the firmware
+// ignores it). One report, lines split by '\n': a kind (a word: a-z 0-9 - _),
+// a label (may be empty or left out), then key=value properties, e.g.
+// "button\nNew Shelf\nstyle=prominent". Printable text only.
+#define DSN_DESCRIBE_MAX 512      // bytes in a whole report
+#define DSN_DESCRIBE_WORD_MAX 24  // bytes in a kind or a property key
+#define DSN_DESCRIBE_LABEL_MAX 200
+#define DSN_DESCRIBE_VALUE_MAX 100
+#define DSN_DESCRIBE_PROPS_MAX 16
 // Events: type in the low 8 bits. A tap also carries x in bits 8-19 and y in
 // bits 20-31, in the same safe-area coordinates used for drawing. Apps get semantic actions, never raw device buttons, so one app
 // works on button-only and touch boards.

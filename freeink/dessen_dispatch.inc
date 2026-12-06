@@ -185,6 +185,20 @@ case 27: { // button_hints
   a[0] = result;
   break;
 }
+case 28: { // describe
+  const int32_t x = static_cast<int16_t>(a[0] >> 0); (void)x;
+  const int32_t y = static_cast<int16_t>(a[0] >> 16); (void)y;
+  const int32_t w = static_cast<int16_t>(a[1] >> 0); (void)w;
+  const int32_t h = static_cast<int16_t>(a[1] >> 16); (void)h;
+  const uint32_t report_len = a[3];
+  const uint8_t* report = static_cast<const uint8_t*>(dvm_ptr(vm, a[2], report_len));
+  (void)report_len;
+  if (!report) { a[0] = static_cast<uint32_t>(-1); break; }
+  uint32_t result = 0;
+  result = self.services() ? self.services()->describe(clip(x, y, w, h, screen), report, report_len) : 0;
+  a[0] = result;
+  break;
+}
 case 32: { // time
   uint32_t result = 0;
   result = self.services() ? self.services()->timeNow() : 0;

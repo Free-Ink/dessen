@@ -54,6 +54,38 @@ struct ParkingNet : dessen::Services {
   }
 };
 
+// Reports a desktop refuses: anything but kind, label, key=value lines of
+// printable text within the limits (sdk/dessen_abi.h).
+static void testDescribe(dessen::DesktopServices& svc) {
+  const Rect r{0, 0, 10, 10};
+  const auto says = [&](const std::string& s) {
+    return svc.describe(r, reinterpret_cast<const uint8_t*>(s.data()), static_cast<uint32_t>(s.size()));
+  };
+  assert(says("text") == 0 && says("text\n") == 0 && says("text\nHello") == 0 && says("progress\n\nvalue=3") == 0);
+  assert(says("") == DSN_ERR_INVALID);                                // no kind
+  assert(says("Text") == DSN_ERR_INVALID);                            // not a word
+  assert(says("two words") == DSN_ERR_INVALID);
+  assert(says(std::string(DSN_DESCRIBE_WORD_MAX + 1, 'k')) == DSN_ERR_INVALID);
+  assert(says(std::string(DSN_DESCRIBE_WORD_MAX, 'k')) == 0);
+  assert(says("text\nbad\tlabel") == DSN_ERR_INVALID);                // a control byte
+  assert(says("text\n" + std::string(DSN_DESCRIBE_LABEL_MAX + 1, 'a')) == DSN_ERR_INVALID);
+  assert(says("text\n" + std::string(DSN_DESCRIBE_LABEL_MAX, 'a')) == 0);
+  assert(says("text\nx\nnovalue") == DSN_ERR_INVALID);               // not key=value
+  assert(says("text\nx\nBad=1") == DSN_ERR_INVALID);
+  assert(says("text\nx\na=1\na=2") == DSN_ERR_INVALID);               // a key twice
+  assert(says("text\nx\na=" + std::string(DSN_DESCRIBE_VALUE_MAX + 1, 'v')) == DSN_ERR_INVALID);
+  std::string many = "list\nx";
+  for (int i = 0; i <= DSN_DESCRIBE_PROPS_MAX; ++i) many += "\nk" + std::to_string(i) + "=1";
+  assert(says(many) == DSN_ERR_INVALID);                              // one property too many
+  std::string big = "text\n" + std::string(150, 'a');  // every part within its limit, the whole over 512
+  for (int i = 0; i < 4; ++i) big += "\nk" + std::to_string(i) + "=" + std::string(90, 'v');
+  assert(big.size() > DSN_DESCRIBE_MAX && says(big) == DSN_ERR_INVALID);
+  assert(says(big.substr(0, big.size() - 30)) == 0);
+  assert(says("text\nbell\x07") == DSN_ERR_INVALID && says("text\nx\na=del\x7f") == DSN_ERR_INVALID);
+  assert(svc.describe(r, nullptr, 16) == DSN_ERR_INVALID);            // a buffer outside the app
+  assert(says(std::string("text\0x", 6)) == DSN_ERR_INVALID);          // a NUL inside
+}
+
 static void testAsync(const char* appPath) {
   FILE* f = fopen(appPath, "rb");
   assert(f && "asynctest.bin missing");
@@ -576,6 +608,26 @@ int main(int argc, char** argv) {
     while (host.step(target, bezel, none) == dessen::State::Running) {}
     assert(host.state() == dessen::State::Exited && host.exitCode() == 0 && !shows(",760 "));
     host.setServices(nullptr);
+  }
+
+  // dsn_describe: drawtest's two good reports are recorded in order, cut to
+  // the screen like a draw, values escaped for the trace; its bad ones are
+  // refused and leave nothing. Without services (a device) every call is a no-op.
+  {
+    dessen::DesktopServices described("");
+    described.onDescribe = [&](const std::string& line) { target.ops.push_back(line); };
+    host.setServices(&described);
+    assert(host.load(mem, readApp(argv[6]), sizeof mem));
+    target.ops.clear();
+    while (host.step(target, screen, none) == dessen::State::Running) {}
+    assert(host.state() == dessen::State::Exited && host.exitCode() == 0);
+    std::vector<std::string> reports;
+    for (const std::string& op : target.ops)
+      if (op.rfind("describe ", 0) == 0) reports.push_back(op);
+    assert((reports == std::vector<std::string>{"describe 10,10 50x30 button style=prominent note=a%20b%7Cc%25 | Go",
+                                                "describe 0,400 40x20 rule | ", "describe 10,60 40x20 text | Hi"}));
+    host.setServices(nullptr);
+    testDescribe(described);
   }
 
   // A Left or Right key marks its PREV/NEXT sideways, once; DSN_EV_TYPE is unchanged.

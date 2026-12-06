@@ -19,6 +19,7 @@ pub const DSN_SYS_LINE_HEIGHT: usize = 24;
 pub const DSN_SYS_BITMAP: usize = 25;
 pub const DSN_SYS_SET_CLIP: usize = 26;
 pub const DSN_SYS_BUTTON_HINTS: usize = 27;
+pub const DSN_SYS_DESCRIBE: usize = 28;
 pub const DSN_SYS_TIME: usize = 32;
 pub const DSN_SYS_DEVICE_ID: usize = 33;
 pub const DSN_SYS_CLOCK: usize = 35;
@@ -219,6 +220,8 @@ pub fn dsn_bitmap(x: i32, y: i32, w: i32, h: i32, data: &[u8], bw: i32, bh: i32,
 pub fn dsn_set_clip(x: i32, y: i32, w: i32, h: i32) -> i32 { unsafe { dsn_call2(DSN_SYS_SET_CLIP, ((x as u32 & 0xffff) | ((y as u32 & 0xffff) << 16)) as usize, ((w as u32 & 0xffff) | ((h as u32 & 0xffff) << 16)) as usize) } }
 #[inline]
 pub fn dsn_button_hints(labels: &[u8]) -> i32 { unsafe { dsn_call2(DSN_SYS_BUTTON_HINTS, labels.as_ptr() as usize, labels.len()) } }
+#[inline]
+pub fn dsn_describe(x: i32, y: i32, w: i32, h: i32, report: &[u8]) -> i32 { unsafe { dsn_call4(DSN_SYS_DESCRIBE, ((x as u32 & 0xffff) | ((y as u32 & 0xffff) << 16)) as usize, ((w as u32 & 0xffff) | ((h as u32 & 0xffff) << 16)) as usize, report.as_ptr() as usize, report.len()) } }
 #[inline]
 pub fn dsn_time() -> u32 { unsafe { dsn_call0(DSN_SYS_TIME) as u32 } }
 #[inline]

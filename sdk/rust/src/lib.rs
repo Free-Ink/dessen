@@ -39,6 +39,9 @@
 
 #[cfg(target_arch = "riscv32")]
 mod sys {
+    // tools/gen_api.py writes one line per call, not rustfmt's layout, and
+    // mirrors the C API's argument lists.
+    #![allow(clippy::double_parens, clippy::too_many_arguments)]
     include!("../../dessen.rs");
 }
 #[cfg(target_arch = "riscv32")]

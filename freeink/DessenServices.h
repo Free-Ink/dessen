@@ -42,6 +42,10 @@ class Services {
   // screen it stands for) over what the app has drawn so far. `band` is the
   // panel-coordinate band buttonHintsHeight() described.
   virtual void drawButtonHints(freeink::ui::DrawTarget&, const freeink::ui::Rect&, const char* const[4]) {}
+  // dsn_describe: an app's report of what it drew in `rect` (panel pixels,
+  // already cut to the safe area), `len` bounds-checked bytes. Only for tests:
+  // a device ignores it. 0, or DSN_ERR_INVALID for a report the host refuses.
+  virtual int describe(const freeink::ui::Rect&, const uint8_t*, uint32_t) { return 0; }
 
   // ---- storage (synchronous) ----  return bytes produced, or a DSN_ERR_*
   virtual int fsRead(const char*, uint8_t*, uint32_t) { return -4; }

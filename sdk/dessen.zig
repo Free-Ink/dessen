@@ -19,6 +19,7 @@ pub const DSN_SYS_LINE_HEIGHT: usize = 24;
 pub const DSN_SYS_BITMAP: usize = 25;
 pub const DSN_SYS_SET_CLIP: usize = 26;
 pub const DSN_SYS_BUTTON_HINTS: usize = 27;
+pub const DSN_SYS_DESCRIBE: usize = 28;
 pub const DSN_SYS_TIME: usize = 32;
 pub const DSN_SYS_DEVICE_ID: usize = 33;
 pub const DSN_SYS_CLOCK: usize = 35;
@@ -152,6 +153,7 @@ pub fn line_height(font: i32) i32 { return call1(DSN_SYS_LINE_HEIGHT, @as(usize,
 pub fn bitmap(x: i32, y: i32, w: i32, h: i32, data: []const u8, bw: i32, bh: i32, format: i32, mode: i32, color: i32, rotation: i32) i32 { return call6(DSN_SYS_BITMAP, @as(usize, (@as(u32, @bitCast(x)) & 0xffff) | ((@as(u32, @bitCast(y)) & 0xffff) << 16)), @as(usize, (@as(u32, @bitCast(w)) & 0xffff) | ((@as(u32, @bitCast(h)) & 0xffff) << 16)), @intFromPtr(data.ptr), data.len, @as(usize, (@as(u32, @bitCast(bw)) & 0xffff) | ((@as(u32, @bitCast(bh)) & 0xffff) << 16)), @as(usize, (@as(u32, @bitCast(format)) & 0xff) | ((@as(u32, @bitCast(mode)) & 0xff) << 8) | ((@as(u32, @bitCast(color)) & 0xff) << 16) | ((@as(u32, @bitCast(rotation)) & 0xff) << 24))); }
 pub fn set_clip(x: i32, y: i32, w: i32, h: i32) i32 { return call2(DSN_SYS_SET_CLIP, @as(usize, (@as(u32, @bitCast(x)) & 0xffff) | ((@as(u32, @bitCast(y)) & 0xffff) << 16)), @as(usize, (@as(u32, @bitCast(w)) & 0xffff) | ((@as(u32, @bitCast(h)) & 0xffff) << 16))); }
 pub fn button_hints(labels: []const u8) i32 { return call2(DSN_SYS_BUTTON_HINTS, @intFromPtr(labels.ptr), labels.len); }
+pub fn describe(x: i32, y: i32, w: i32, h: i32, report: []const u8) i32 { return call4(DSN_SYS_DESCRIBE, @as(usize, (@as(u32, @bitCast(x)) & 0xffff) | ((@as(u32, @bitCast(y)) & 0xffff) << 16)), @as(usize, (@as(u32, @bitCast(w)) & 0xffff) | ((@as(u32, @bitCast(h)) & 0xffff) << 16)), @intFromPtr(report.ptr), report.len); }
 pub fn time() u32 { return @as(u32, @bitCast(call0(DSN_SYS_TIME))); }
 pub fn device_id(id: []u8) i32 { return call2(DSN_SYS_DEVICE_ID, @intFromPtr(id.ptr), id.len); }
 pub fn clock(t: []u8) i32 { return call2(DSN_SYS_CLOCK, @intFromPtr(t.ptr), t.len); }
