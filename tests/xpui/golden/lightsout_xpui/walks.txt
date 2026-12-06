@@ -1,9 +1,0 @@
-root root waiting
-root-touch root waiting
-move move waiting
-move-back root waiting
-press press waiting
-move-press move-press waiting
-press-twice-undoes press-twice-undoes waiting
-tap tap waiting
-back root [exit 0]

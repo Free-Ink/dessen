@@ -50,6 +50,11 @@
 # labels are back, confirm, previous, next, one per line. dsn_device's
 # hint_height says whether it will (0: it ignores this) and how much to leave.
 27 button_hints(buf labels) -> i32 : result = self.buttonHints(labels, labels_len);
+# describe: an app (or its toolkit) says what it drew there, for tests to read:
+# "kind\nlabel\nkey=value\n...". The firmware ignores it (Services' default
+# does nothing); the desktop runner checks it and records it in the trace, and
+# refuses a malformed one (DSN_ERR_INVALID). The rect is cut like a draw's.
+28 describe(i16 x, i16 y, i16 w, i16 h, buf report) -> i32 : result = self.services() ? self.services()->describe(clip(x, y, w, h, screen), report, report_len) : 0;
 
 # ==== Capabilities (see docs/proposed-capabilities.md). Each host statement
 # ==== sanitizes app input, then calls a Services method; async calls return a

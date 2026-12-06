@@ -78,8 +78,15 @@ with open(os.path.join(root, "apps", "readstats_icons.rs"), "w") as f:
     f.write("// Launcher icons: %dx%d, 1 bit, MSB first, set bit = black, rows padded to a byte.\n" % (T, T))
     f.write("const TILE: i32 = %d;\n" % T)
     f.write("const TILES: [[u8; %d]; %d] = [\n" % ((T + 7) // 8 * T, len(ICONS)))
+    # rustfmt's layout, so the file passes `rustfmt --check`: as many bytes to
+    # a line as fit in 100 columns ("0x00, " each, at an indent of 8).
+    per_line = (100 - 8 + 1) // len("0x00, ")
     for fn, im in zip(ICONS, tiles):
-        f.write("    [%s], // %s\n" % (", ".join("0x%02x" % b for b in im.tobytes()), fn.__name__))
+        data = ["0x%02x" % b for b in im.tobytes()]
+        f.write("    [\n")
+        for i in range(0, len(data), per_line):
+            f.write("        %s,\n" % ", ".join(data[i:i + per_line]))
+        f.write("    ], // %s\n" % fn.__name__)
     f.write("];\n")
 
 if len(sys.argv) > 1:  # contact sheet

@@ -1,0 +1,7 @@
+# `cargo fmt` (CI runs `cargo fmt --check`). Stable options only, so any
+# rustfmt that builds this workspace formats it the same way.
+edition = "2024"
+style_edition = "2024"
+newline_style = "Unix"
+use_field_init_shorthand = true
+use_try_shorthand = true

@@ -23,6 +23,7 @@
 #include <FreeInkUICore.h>
 
 #include "../sdk/dessen_abi.h"
+#include "Describe.h"
 
 namespace dessen {
 namespace {
@@ -130,6 +131,7 @@ std::string fixturePath(std::string_view url) {
   return "/" + std::string(url);
 }
 
+
 struct Evp {
   EVP_PKEY_CTX* c = nullptr;
   ~Evp() { if (c) EVP_PKEY_CTX_free(c); }
@@ -183,9 +185,10 @@ DesktopServices::DesktopServices(std::string fsRoot, std::string appDir, std::st
     : fsRoot_(std::move(fsRoot)), appDir_(std::move(appDir)), netRoot_(std::move(netRoot)) {}
 
 // ---- core ----
-// DESSEN_NOW=<unix seconds> stops the clock there, so a trace golden draws
-// the same status line and "today" on every run (tools/screen_test.py).
-static time_t desktopNow() {
+// `fixedNow` (the screen tests, in dsn), else DESSEN_NOW=<unix seconds>, stops the clock
+// there, so a screen draws the same status line and "today" on every run.
+time_t DesktopServices::desktopNow() const {
+  if (fixedNow >= 0) return static_cast<time_t>(fixedNow);
   const char* fixed = getenv("DESSEN_NOW");
   return fixed ? static_cast<time_t>(strtoll(fixed, nullptr, 10)) : ::time(nullptr);
 }
@@ -553,8 +556,15 @@ int DesktopServices::fetchStart(const char* url, const char* dest) {
   return result;
 }
 
+int DesktopServices::describe(const freeink::ui::Rect& rect, const uint8_t* report, uint32_t len) {
+  Report r;
+  if (!parseReport(report, len, r)) return DSN_ERR_INVALID;
+  if (onDescribe) onDescribe(reportLine(rect.x, rect.y, rect.width, rect.height, r));
+  return 0;
+}
+
 int DesktopServices::textInputStart(const char*, char* out, uint32_t cap) {
-  if (!fgets(out, static_cast<int>(cap), stdin)) return -1; // cancelled (EOF)
+  if (input ? !input->line(out, cap) : !fgets(out, static_cast<int>(cap), stdin)) return -1; // cancelled (EOF)
   size_t n = strlen(out);
   if (n && out[n - 1] == '\n') out[--n] = '\0';
   return static_cast<int>(n);

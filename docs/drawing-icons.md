@@ -6,7 +6,7 @@ has to produce good-looking, legible, cheap-to-draw pictures in code, without
 an artist and without bitmaps.
 
 Everything here was learned building Book Nook
-([`apps/xpui/nook/src/paint.rs`](../apps/xpui/nook/src/paint.rs)), which is the
+([`apps/xpui/nook/src/paint.rs`](https://github.com/Free-Ink/dessen-apps/blob/main/apps/xpui/nook/src/paint.rs) in dessen-apps), which is the
 worked example at the end. The rules are general; the plants and books are
 only where they were found.
 
@@ -236,7 +236,7 @@ Inverted text (`DSN_TEXT_INVERTED`) gives paper digits on an ink plaque.
 - **No `format!`, no floats, no bitmaps** unless the picture truly cannot be
   drawn (a book cover is a bitmap; a game piece is not).
 - **Measure.** The desktop runner prints instructions per run, and
-  `make xpui-sizes` / `make xpui-peaks` the image size and the heap and stack
+  `make sizes` / `make peaks` (dessen-apps) the image size and the heap and stack
   peaks. Check them after adding art.
 
 ## 7. Starting points for common pieces
@@ -322,7 +322,7 @@ Render it and look, every round:
 ## Worked example: Book Nook
 
 How the rules land in one game. The code is
-[`apps/xpui/nook/src/paint.rs`](../apps/xpui/nook/src/paint.rs); read it for
+[`apps/xpui/nook/src/paint.rs`](https://github.com/Free-Ink/dessen-apps/blob/main/apps/xpui/nook/src/paint.rs) (dessen-apps); read it for
 the exact proportions.
 
 - **Roles.** Plants are the pieces, books are the fixtures, the bookcase is

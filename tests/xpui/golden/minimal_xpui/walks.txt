@@ -1,9 +1,0 @@
-root root waiting
-next next waiting
-to-settings to-settings waiting
-wraps to-settings waiting
-continue-reading root [launch reader /books/dune.epub]
-library next [launch home 1]
-dice dice [launch app /plugins/dice/app.bin]
-back-stays root waiting
-tap-files root [launch home 0]

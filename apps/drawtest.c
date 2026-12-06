@@ -78,6 +78,16 @@ int main(void) {
   CHECK(19, dsn_set_clip(0, 0, -1, 0) == 0);
   CHECK(20, dsn_set_clip(10, 10, 20, 20) == 0); // left set: the host restores its own clip at exit
 
+  // Reports for tests (dsn_describe): what is drawn where. A device ignores
+  // them (0); the desktop records them and refuses a malformed one (-1), so a
+  // bad report is only checked not to succeed silently somewhere it records.
+  static const char go[] = "button\nGo\nstyle=prominent\nnote=a b|c%";
+  CHECK(26, dsn_describe(10, 10, 50, 30, go, sizeof go - 1) == 0);
+  CHECK(27, dsn_describe(-20, 400, 60, 20, "rule", 4) == 0);  // cut like a draw: 0,400 40x20
+  CHECK(28, dsn_describe(0, 0, 10, 10, "Not A Word", 10) <= 0);
+  CHECK(29, dsn_describe(0, 0, 10, 10, (const void*)0x7ffffff0, 16) <= 0);  // outside the app
+  CHECK(30, dsn_describe(10, 60, 40, 20, "text\nHi", 7) == 0);  // words: checkable, never required
+
   dsn_refresh();
   return 0;
 }

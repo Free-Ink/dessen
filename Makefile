@@ -8,18 +8,16 @@ APPFLAGS = -march=rv32im -mabi=ilp32 -Os -ffreestanding -nostdlib -mno-relax \
 APPS = hello selftest oob bench drawtest lightsout dice sudoku captest nettest asynctest home minimal
 SD_APPS = hello lightsout dice sudoku home minimal
 
-# Rust is part of `make test` and `make sd`: the Rust SDK, the hand-linked Rust
-# apps (hello_rs, readstats) and the xpui versions of the C apps (apps/xpui) are
-# built, checked and staged alongside the C ones. It needs the riscv32im target
-# (`make rust-check` says how to add it); the xpui apps fetch xpui and its
-# dessen backend from git. RUST=no leaves Rust out.
+# Rust is part of `make test` and `make sd`: the Rust SDK and the hand-linked
+# Rust apps (hello_rs, readstats) are built, checked and staged alongside the C
+# ones. It needs the riscv32im target (`make rust-check` says how to add it).
+# RUST=no leaves Rust out. The xpui apps live in the dessen-apps repository.
 # Zig joins `make sd` when its toolchain is installed.
 RUST ?= yes
 HAVE_RUST := $(shell rustup target list --installed 2>/dev/null | grep -qx riscv32im-unknown-none-elf && echo y)
 HAVE_ZIG := $(shell command -v zig >/dev/null 2>&1 && echo y)
-XPUI_APPS = hello dice lightsout sudoku nook minimal home readstats
 WITH_RUST := $(filter yes,$(RUST))
-SD_LANG_APPS ?= $(if $(WITH_RUST),hello_rs readstats $(XPUI_APPS:%=%_xpui)) $(if $(HAVE_ZIG),hello_zig)
+SD_LANG_APPS ?= $(if $(WITH_RUST),hello_rs readstats) $(if $(HAVE_ZIG),hello_zig)
 
 # FreeInk SDK checkout, used read-only for its UI headers.
 FREEINK_SDK ?= ../freeink-sdk
@@ -34,13 +32,20 @@ else
   OPENSSL_CFLAGS := $(shell pkg-config --cflags libcrypto 2>/dev/null)
   OPENSSL_LIBS := $(shell pkg-config --libs libcrypto 2>/dev/null || echo -lcrypto)
 endif
+# zlib, for PNGs (host/Png.cpp).
+ZLIB_LIBS ?= -lz
 
 GEN = sdk/dessen_sysnums.h sdk/dessen_calls.h freeink/dessen_dispatch.inc
 HOSTFLAGS = -std=c++17 -O2 -Wall -Wextra -Ivm -Isdk -Ifreeink -Ihost $(OPENSSL_CFLAGS) -I$(FREEINK_SDK)/libs/ui/FreeInkUI/include
 # The desktop runner's snapshots (host/Snapshot.h) draw with FreeInk's
 # framebuffer target and its gallery fonts, and write PNGs with zlib.
 SNAPFLAGS = -I$(FREEINK_SDK)/libs/ui/FreeInkUI/tools
-BINDING = sdk/dessen_abi.h freeink/DessenFreeInk.cpp freeink/DessenFreeInk.h freeink/DessenServices.h host/DesktopServices.cpp host/DesktopServices.h host/TraceTarget.h host/Manifest.h vm/dessen_vm.h $(GEN)
+BINDING = sdk/dessen_abi.h freeink/DessenFreeInk.cpp freeink/DessenFreeInk.h freeink/DessenServices.h host/DesktopServices.cpp host/DesktopServices.h host/Input.h host/TraceTarget.h host/Manifest.h vm/dessen_vm.h $(GEN)
+# The runner: one app run (host/Session.cpp), from stdin. The Dessen CLI's
+# dsn compiles the same sources into itself to run the screen tests. PNGs go
+# through host/Png.cpp.
+RUNNER_SRC = host/Session.cpp host/Png.cpp
+RUNNER_DEPS = $(RUNNER_SRC) host/Session.h host/Png.h host/Snapshot.h host/Describe.h host/Version.h
 
 all: build/dessen build/test_freeink $(APPS:%=build/%.bin)
 
@@ -57,12 +62,12 @@ build/dessen_vm.o: vm/dessen_vm.c vm/dessen_vm.h sdk/dessen_abi.h $(GEN)
 	@mkdir -p build
 	cc -O2 -Wall -Wextra -Ivm -Isdk -c vm/dessen_vm.c -o $@
 
-build/dessen: host/main.cpp host/Snapshot.h build/dessen_vm.o $(BINDING)
-	c++ $(HOSTFLAGS) $(SNAPFLAGS) host/main.cpp freeink/DessenFreeInk.cpp host/DesktopServices.cpp \
-	    $(FREEINK_SDK)/libs/ui/FreeInkUI/src/FreeInkUI.cpp build/dessen_vm.o $(OPENSSL_LIBS) -lz -o $@
+build/dessen: host/main.cpp $(RUNNER_DEPS) build/dessen_vm.o $(BINDING)
+	c++ $(HOSTFLAGS) $(SNAPFLAGS) host/main.cpp $(RUNNER_SRC) freeink/DessenFreeInk.cpp host/DesktopServices.cpp \
+	    $(FREEINK_SDK)/libs/ui/FreeInkUI/src/FreeInkUI.cpp build/dessen_vm.o $(OPENSSL_LIBS) $(ZLIB_LIBS) -o $@
 
-build/test_freeink: freeink/test_host.cpp host/Snapshot.h build/dessen_vm.o $(BINDING)
-	c++ $(HOSTFLAGS) $(SNAPFLAGS) freeink/test_host.cpp freeink/DessenFreeInk.cpp host/DesktopServices.cpp \
+build/test_freeink: freeink/test_host.cpp host/Snapshot.h host/Png.cpp host/Png.h build/dessen_vm.o $(BINDING)
+	c++ $(HOSTFLAGS) $(SNAPFLAGS) freeink/test_host.cpp host/Png.cpp freeink/DessenFreeInk.cpp host/DesktopServices.cpp \
 	    $(FREEINK_SDK)/libs/ui/FreeInkUI/src/FreeInkUI.cpp build/dessen_vm.o $(OPENSSL_LIBS) -lz -o $@
 
 build/home.bin: apps/home_icons.h
@@ -74,7 +79,7 @@ build/%.bin: apps/%.c sdk/crt0.S sdk/rt.c sdk/app.ld sdk/dessen.h sdk/dessen_abi
 
 # Exit codes: selftest 0 = all checks pass; hello returns the event it got
 # (c = confirm = 1); oob must fault (101 = memory fault).
-test: $(if $(WITH_RUST),rust-check) all $(if $(WITH_RUST),rust xpui)
+test: $(if $(WITH_RUST),rust-check) all $(if $(WITH_RUST),rust)
 	build/dessen build/selftest.bin
 	printf c | build/dessen build/hello.bin; test $$? -eq 1
 	build/dessen build/oob.bin; test $$? -eq 101
@@ -114,13 +119,6 @@ rust-check:
 sd: $(if $(WITH_RUST),rust-check) all $(SD_LANG_APPS:%=build/%.bin)
 	@for a in $(SD_APPS) $(SD_LANG_APPS); do mkdir -p build/sd/plugins/$$a && cp build/$$a.bin build/sd/plugins/$$a/app.bin \
 	  && cp apps/$$a.json build/sd/plugins/$$a/manifest.json; done; ls build/sd/plugins
-
-# What each xpui app costs in code, data and memory (flags any over 64 KB), and
-# the heap and stack peaks its heap!/stack! are sized from.
-xpui-sizes: xpui-build $(XPUI_APPS:%=build/%_xpui.bin)
-	@tools/sizes.sh
-xpui-peaks: xpui-build $(XPUI_APPS:%=build/%_xpui.bin) build/dessen
-	@tools/peaks.sh
 
 # Report FreeInk SDK surface that dessen does not yet expose, and SDK pin drift.
 # Does not change code — exposing a method is a judgment call (see AGENTS.md).
@@ -181,67 +179,29 @@ rust-sdk: build/selftest_rs.bin build/dessen
 	build/dessen build/selftest_rs.bin
 	@echo "rust sdk: PASS"
 
-# The xpui apps: one cargo build for the workspace, then each image cut out
-# of its ELF. Every app is checked on the VM with scripted keys.
-XPUI_OUT = build/xpui/riscv32im-unknown-none-elf/release
-# XPUI_LOCKED=--locked (CI) builds exactly the xpui commits in the committed
-# apps/xpui/Cargo.lock, the ones the screen goldens were drawn with, and fails
-# if a Cargo.toml changed without its lockfile. Only the xpui workspaces have a
-# committed lockfile; sdk/rust has no dependencies and none.
-XPUI_LOCKED ?=
-xpui-build: $(GEN)
-	cd apps/xpui && $(RUST_SDK) build $(XPUI_LOCKED) --release --target-dir ../../build/xpui
-	@if [ -f apps/xpui/.cargo/local.toml ]; then echo "note: apps/xpui/.cargo/local.toml is in place, so apps/xpui/Cargo.lock now names local paths: do not commit it (apps/xpui/.cargo/local.toml.example says how to undo it)"; fi
+# Rust style and lints (rustfmt.toml): `make fmt` formats, `make lint` checks
+# (CI runs it). The SDK crate through cargo; the loose files apps include!
+# through rustfmt. apps/readstats_icons.rs comes from its generator
+# (tools/readstats_icons.py), which writes it formatted, so it is checked and
+# never formatted here. sdk/dessen.rs is neither: tools/gen_api.py writes one
+# line per call. apps/readstats.rs is left out of both until it is formatted.
+RUST_FMT = $(filter-out apps/readstats.rs apps/readstats_icons.rs,$(wildcard apps/*.rs))
+RUST_FMT_CHECK = $(RUST_FMT) apps/readstats_icons.rs
+fmt:
+	cd sdk/rust && cargo fmt
+	rustfmt --edition 2024 $(RUST_FMT)
 
-$(XPUI_APPS:%=build/%_xpui.bin): build/%_xpui.bin: xpui-build
-	$(RISCV)objcopy -O binary $(XPUI_OUT)/$*_xpui $@
-
-xpui: $(XPUI_APPS:%=build/%_xpui.bin) build/dessen
-	printf b | build/dessen build/hello_xpui.bin | grep -q 'Hello from xpui'
-	printf ncb | build/dessen build/lightsout_xpui.bin | grep -q 'Moves 1'
-	printf cb | build/dessen build/dice_xpui.bin | grep -q 'Last:  d20='
-	printf ncb | build/dessen build/sudoku_xpui.bin | grep -q 'cells left'
-	rustc --edition 2024 --test apps/xpui/nook/src/board.rs -o build/nook_board_test && build/nook_board_test -q
-	printf 't240,400;' | DESSEN_BOARD=touch DESSEN_MANIFEST=apps/nook_xpui.json build/dessen build/nook_xpui.bin | grep -q '[01] of 7 plants'
-	@# ? opens the help page; its back arrow returns to the game.
-	printf 't448,32;t30,32;' | DESSEN_BOARD=touch DESSEN_SCREEN=480x800 build/dessen build/nook_xpui.bin | awk '/How to Play/{h=1} h&&/ plants$$/{ok=1} END{exit !ok}'
-	printf c | build/dessen build/minimal_xpui.bin | grep -q 'launch reader /books/dune.epub'
-	printf nnnc | build/dessen build/minimal_xpui.bin | grep -q 'launch app /plugins/dice/app.bin'
-	printf b | build/dessen build/minimal_xpui.bin | grep -q 'Library'
-	printf c | build/dessen build/home_xpui.bin | grep -q 'launch reader /books/dune.epub'
-	printf nc | build/dessen build/home_xpui.bin | grep -q 'launch reader /books/hyperion.epub'
-	printf nnc | build/dessen build/home_xpui.bin | grep -q 'launch reader /books/neuromancer.epub'
-	build/dessen build/home_xpui.bin </dev/null | grep -q '37%'
-	$(call readstats_check,build/readstats_xpui.bin)
-	@$(MAKE) --no-print-directory xpui-screens xpui-unit
-	@echo "xpui apps: PASS"
-
-# The safety net for changing the xpui apps' screens (tests/xpui/README.md):
-# every walk in tests/xpui/*.scenarios, at three screen sizes, drawn with real
-# fonts and checked against the screen standards the app declares; at 480x800
-# also compared with its committed picture and element positions (1 px of
-# tolerance), the other sizes' pictures left in build/screens/ for a look; and
-# the apps' pure logic, unit-tested on the host. After a deliberate change,
-# look at build/screen-diffs/, then `make xpui-bless`. `make xpui-standards`
-# lists what each app still breaks of the screen standards.
-# APP=nook runs (or blesses) one app's walks only; SIZES=480x800 one size.
-XPUI_SCENARIOS = $(wildcard tests/xpui/*.scenarios)
-XPUI_ONLY = $(if $(APP),--only $(APP)_xpui)
-XPUI_ONLY += $(if $(SIZES),--sizes $(SIZES))
-xpui-screens: $(XPUI_APPS:%=build/%_xpui.bin) build/dessen
-	@python3 tools/test_screen_test.py -q
-	@python3 tools/screen_test.py $(XPUI_ONLY) $(XPUI_SCENARIOS)
-xpui-bless: $(XPUI_APPS:%=build/%_xpui.bin) build/dessen
-	@python3 tools/screen_test.py --update $(XPUI_ONLY) $(XPUI_SCENARIOS)
-xpui-standards: $(XPUI_APPS:%=build/%_xpui.bin) build/dessen
-	@python3 tools/screen_test.py --standards $(XPUI_SCENARIOS)
-xpui-unit:
-	cd tests/xpui/unit && $(RUST_SDK) test $(XPUI_LOCKED) --target-dir ../../../build/xpui-unit
+lint: rust-check
+	cd sdk/rust && cargo fmt --check
+	rustfmt --check --edition 2024 $(RUST_FMT_CHECK)
+	cd sdk/rust && cargo clippy --quiet --color never --release --target riscv32im-unknown-none-elf \
+	    --features heap --lib --example selftest_rs --target-dir ../../build/rust -- -D warnings
+	cd sdk/rust && cargo clippy --quiet --color never --features heap --lib --tests --target-dir ../../build/rust -- -D warnings
+	@echo "lint: PASS"
 
 # The reading-stats checks, for a build of it ($(1)): the cards from a generated
 # session log (tools/readstats_fixture.py), the empty state, an import from
-# CrossPoint Sync, and launching from the book card and an app icon. Run for
-# both the Rust app and its xpui version.
+# CrossPoint Sync, and launching from the book card and an app icon.
 define readstats_check
 	@fs=$$(mktemp -d); python3 tools/readstats_fixture.py $$fs; \
 	  out=$$(printf nnnnnnnnnnbb | DESSEN_FS_ROOT=$$fs build/dessen $(1)); rc=$$?; rm -rf $$fs; \
@@ -291,4 +251,4 @@ zig: build/hello_zig.bin build/dessen
 clean:
 	rm -rf build
 
-.PHONY: all test sd sync sync-accept size rust rust-check rust-sdk xpui xpui-build xpui-sizes xpui-peaks xpui-screens xpui-bless xpui-standards xpui-unit zig clean
+.PHONY: all test sd sync sync-accept size rust rust-check rust-sdk fmt lint zig clean

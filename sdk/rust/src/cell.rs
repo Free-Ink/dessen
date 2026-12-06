@@ -39,6 +39,10 @@ impl<T> ConstStaticCell<T> {
     }
 
     /// The value, the first time; `None` every time after.
+    // `&mut` from `&self` is the point of the type, and sound: `taken` lets
+    // only the first call through, so the `&mut` is the only one ever made, and
+    // the cell is `Sync` only on the VM, which runs one thread.
+    #[allow(clippy::mut_from_ref)]
     pub fn take(&'static self) -> Option<&'static mut T> {
         if self.taken.replace(true) {
             return None;

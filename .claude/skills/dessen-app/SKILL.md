@@ -78,14 +78,15 @@ is the full human guide. This skill is the working map.
 
 Every screen follows the repo's screen standards. The full text is
 [`docs/writing-apps.md#screen-standards`](../../../docs/writing-apps.md#screen-standards)
-and the reference implementation is `apps/xpui/nook` (Book Nook). In short:
+and the reference implementation is Book Nook, [`apps/xpui/nook`](https://github.com/Free-Ink/dessen-apps/tree/main/apps/xpui/nook)
+in the dessen-apps repository. In short:
 
 - **Bar, content, line**, inside one margin. The bar is one line of body text
   + 16 px high. No host title band when the bar says where you are.
 - **The bar:** on the root screen a bold label and detail at the left; on a
   pushed screen a **back arrow** (three 3 px strokes, not xpui's thin
-  chevron), its title, and a rule under the bar (`Bare::pushed` in
-  `apps/xpui/nook/src/view.rs`). Both start 8 px from the top; do not use
+  chevron), its title, and a rule under the bar (`Bare::pushed` in nook's
+  `src/view.rs`). Both start 8 px from the top; do not use
   xpui's taller `NavigationScreen` header. Actions at the right as
   outlined capsules: at most three, `?` (help) last.
 - **Navigation is a stack:** a second page is a pushed screen
@@ -115,18 +116,26 @@ and the reference implementation is `apps/xpui/nook` (Book Nook). In short:
 
 ## Testing an xpui app
 
-An xpui app is not done without screen tests and, for its logic, unit tests.
-The recipe is in [`AGENTS.md`](../../../AGENTS.md#recipe-test-an-xpui-app) and the
-reference in [`tests/xpui/README.md`](../../../tests/xpui/README.md). In short:
+The xpui apps live in the [dessen-apps](https://github.com/Free-Ink/dessen-apps) repository, and an
+xpui app is not done without screen tests and, for its logic, unit tests. The
+recipe is in dessen-apps' `AGENTS.md`; the scenario format, goldens and checks
+in the Dessen CLI's `docs/scenarios.md`. In short:
 
 - `tests/xpui/<app>.scenarios` (copy `nook.scenarios`): a walk per screen and
-  state, each with `expect="..."`, tapping by label (`@Label`) where it can.
-- `make xpui-screens` runs every walk at three sizes and compares 480×800 with
+  state, each with `expect="..."`, tapping by label (`@Label`) where it can,
+  and `check` lines under it that say in words what must be true
+  (`check toggle "Wi-Fi" is state=on`, `check "Hyperion" below "Dune"`).
+  The walks run the app's test build, where every xpui component reports
+  itself (`dsn_describe`); report what the app draws itself with
+  `xpui::describe!`. `make coverage` lists what no check names yet.
+- `make screens` runs every walk at three sizes (`dsn test`, from the Dessen
+  CLI checkout beside it, on the dessen runtime compiled into dsn) and
+  compares 480×800 with
   the goldens (one PNG and `.elements` per screen). The first run writes them
   and fails; open every PNG, then run again. Commit the goldens with the app.
   The other sizes' pictures are in `build/screens/` for a look.
 - When a screen fails after a change: read what moved, look at
-  `build/screen-diffs/`, fix it or (if meant) `make xpui-bless APP=<app>`
+  `build/screen-diffs/`, fix it or (if meant) `make bless APP=<app>`
   and say so. Change and bless one app at a time.
   Never bless unseen; never raise `SCREEN_TOLERANCE`.
 - Logic that draws nothing: a crate in `tests/xpui/unit/` (copy `lightsout/`).
@@ -146,6 +155,8 @@ Groups an app can use:
 - **Draw:** `dsn_clear`, `dsn_fill` / `dsn_fill_round`, `dsn_stroke`, `dsn_line`,
   `dsn_triangle`, `dsn_text` / `dsn_text_box`, `dsn_measure_text`,
   `dsn_line_height`, `dsn_bitmap`.
+- **For tests:** `dsn_describe(x, y, w, h, "kind\nlabel\nkey=value", len)` says what
+  was drawn where (a device ignores it; the desktop records it, `dsn test` reads it).
 - **Text input:** `dsn_text_input` (the firmware runs its own on-screen keyboard).
 - **Storage** (scoped to the SD card): `dsn_fs_read` / `dsn_fs_read_at`
   (ranged, for files bigger than app memory) / `dsn_fs_write` / `dsn_fs_list` /
@@ -221,7 +232,7 @@ make sd       # stage build/sd/plugins/<app>/ for an SD card
 make rust     # build + run the Rust example (needs the Rust toolchain)
 make zig      # build + run the Zig example (needs Zig)
 make size     # ESP32-C3 flash cost of the VM + binding
-make xpui-screens   # xpui screen tests (checks at 3 sizes, goldens at 480x800)
-make xpui-bless APP=nook   # accept one app's deliberate screen changes, after looking
-make xpui-unit      # xpui host unit tests
 ```
+
+The xpui apps build and test in dessen-apps: `make test` there, `make screens`,
+`make bless APP=nook` (after looking), `make unit`.

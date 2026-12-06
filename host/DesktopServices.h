@@ -3,9 +3,12 @@
 // by offline fixtures; text input by stdin. Nothing here is firmware — it exists
 // so apps and the binding are testable on a workstation.
 #pragma once
+#include <ctime>
+#include <functional>
 #include <string>
 
 #include "DessenServices.h"
+#include "Input.h"
 
 namespace dessen {
 
@@ -43,6 +46,15 @@ class DesktopServices : public Services {
   // as tall as asked, so an app's cover buffers are measured at their worst.
   int bookCover(const char*, uint32_t height, uint8_t* out, uint32_t cap) override;
   bool fakeCovers = false;
+  // The clock stopped at these unix seconds (the screen tests); -1 reads DESSEN_NOW,
+  // else the real clock.
+  long long fixedNow = -1;
+  // Where text prompts read their answer; stdin when not set.
+  Input* input = nullptr;
+  // dsn_describe: a report is checked (host/Describe.h) and, when it reads,
+  // handed here as its trace line; the runner puts it in the trace.
+  std::function<void(const std::string&)> onDescribe;
+  int describe(const freeink::ui::Rect& rect, const uint8_t* report, uint32_t len) override;
   int bookProgress(const char* path) override;
   // crypto
   int hash(int algo, const uint8_t* data, uint32_t n, uint8_t* out, uint32_t cap) override;
@@ -78,6 +90,7 @@ class DesktopServices : public Services {
       "/books/dune.epub\tDune\tFrank Herbert\t-1\n/books/neuromancer.epub\tNeuromancer\tWilliam Gibson\t-1\n";
 
  private:
+  time_t desktopNow() const;
   std::string fsRoot_, appDir_, netRoot_;
 };
 
