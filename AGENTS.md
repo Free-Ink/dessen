@@ -22,9 +22,16 @@ tools/gen_api.py generates sdk/dessen_calls.h, sdk/dessen_sysnums.h,
                  (sdk/dessen.rs, sdk/dessen.zig) from the .api file
 freeink/       the host binding: maps calls onto freeink::ui types (FreeInkHost)
 apps/          example + test apps (.c) with menu manifests (.json)
-apps/xpui/     Rust versions of the apps (and launchers) on the xpui framework (make xpui)
-host/          desktop runner (main.cpp) + TraceTarget for printing/asserting
+host/          desktop runner (main.cpp) + TraceTarget for printing/asserting;
+               Session, Png, Input, Describe: what dsn compiles in as well
 ```
+
+Two repositories sit beside this one. The **Dessen CLI** (dessen-cli) has
+`dsn`, which makes, builds, tests and runs apps: it compiles this
+repository's VM, binding and runner (`host/Session.cpp` and the files it
+needs) into itself to run the screen tests, plus the GitHub Action an app
+repository's CI uses and an app template. **dessen-apps** has the xpui apps,
+tested with it.
 
 The firmware side (the activity that runs an app, the plugin-menu hook) lives in
 the **crosspoint-reader** repo on branch `feat/dessen-apps`, behind
@@ -51,30 +58,34 @@ the **crosspoint-reader** repo on branch `feat/dessen-apps`, behind
    needs it; don't speculatively mirror the whole SDK.
 5. **Leave a test.** Non-trivial logic gets one runnable check (a self-checking
    app or a `test_host.cpp` assertion) wired into `make test`. An **xpui app**
-   gets screen tests for every screen and unit tests for its logic; see
-   [Recipe: test an xpui app](#recipe-test-an-xpui-app). Never bless a golden
-   you have not opened, and never raise the tolerance to make a test pass.
+   (in dessen-apps) gets screen tests for every screen and unit tests for its
+   logic. Never bless a golden you have not opened, and never raise the
+   tolerance to make a test pass.
 
 ## Build & test
 
 ```sh
 make test     # generate, build VM + C and Rust apps, run the suite  ← run this after any change
-make sd       # stage build/sd/plugins/<app>/ (C, Rust and xpui apps) for an SD card
-make test RUST=no   # C only, when Rust (riscv32im target) or xpui-backends is absent
+make sd       # stage build/sd/plugins/<app>/ (C and Rust apps) for an SD card
+make test RUST=no   # C only, when Rust (riscv32im target) is absent
 make size     # ESP32-C3 flash cost of the VM and the binding
+make fmt      # cargo fmt the Rust SDK and the hand-written Rust apps (rustfmt.toml)
+make lint     # rustfmt --check and clippy -D warnings on the Rust (CI runs it)
 zig build     # the Zig apps with Zig alone (build.zig, also read by zls); zig build run -Dapp=hello
 make FREEINK_SDK=/path/to/freeink-sdk test   # if the SDK isn't a sibling dir
-make xpui-screens   # the xpui screen tests only: checks at 3 sizes, goldens at 480x800
-make xpui-screens APP=nook   # one app's walks
-make xpui-bless APP=nook     # rewrite its goldens after a deliberate change (look first!)
-make xpui-standards # what each xpui app still breaks of the screen standards
-make xpui-unit      # the xpui apps' host unit tests only
+build/dessen --version   # the runner version apps' goldens record (host/Version.h)
 ```
 
+An app in a repository of its own tests its screens in CI with the Dessen
+CLI's `dessen-test` action alone. What the desktop draws differently from a
+device: [`docs/renderer-differences.md`](docs/renderer-differences.md).
+`dsn` compiles `host/Session.cpp`, `host/Png.cpp`, `host/DesktopServices.cpp`
+and `freeink/DessenFreeInk.cpp` into itself, through a small C interface of
+its own (`native/dessen_runtime.cpp` there): changing `Session`'s interface
+breaks its build, so change it in the same step.
+
 `make test` is what CI runs (`.github/workflows/test.yml`, on every pull
-request); it fails on any screen, element, standard or unit test failure, and
-uploads the screen diffs as an artifact. More in
-[`tests/xpui/README.md`](tests/xpui/README.md#in-ci).
+request and push to master).
 
 The RISC-V compiler is expected at `~/.platformio/tools/toolchain-riscv32-esp/`.
 Note PlatformIO sometimes removes the copy under `packages/`; the Makefile uses
@@ -110,57 +121,14 @@ the stable `tools/` path.
    manifest it checks; exit 103 = the board cannot drive the app).
 7. Add a check and run `make test`.
 
-## Recipe: test an xpui app
+## xpui apps
 
-Every xpui app (new or changed) is covered by **screen tests**: walks that
-drive it to each screen, drawn with FreeInk's real renderer and fonts at
-480×800, 800×480 and 1448×1072 and checked there (on screen, text fits and
-stays apart, the standards). At 480×800 each screen is also compared with its
-committed PNG golden and element positions within 1 px; the other sizes'
-pictures go to `build/screens/` for a look. Pure logic gets **unit tests** on
-the host.
-Full reference: [`tests/xpui/README.md`](tests/xpui/README.md).
-
-For a **new** app:
-
-1. Add it to `XPUI_APPS` in the `Makefile` and to `apps/xpui/Cargo.toml`.
-2. Write `tests/xpui/<app>.scenarios`, copying `tests/xpui/nook.scenarios`.
-   One walk per reachable screen and state: the root screen (per board if it
-   differs), every pushed screen (`pushed`) and both ways back (`@back`, `b`),
-   every dialog and each answer, empty/error/old-firmware states, a step of
-   the main loop by keys and by touch, and leaving the app.
-3. Give every walk `expect="..."`: text only its final screen shows. Tap by
-   label (`@New`, `@"Keep Playing"`); a pixel tap (`t173,291`) only where
-   nothing is labelled, one walk per size (`sizes=480x800`).
-4. Run `make xpui-standards` and list what it passes on `standards =` (a new
-   app should pass `bar taps actions`).
-5. Run `make xpui-screens`. The first run writes the goldens (one PNG and
-   `.elements` per screen, `walks.txt`) and **fails on purpose**. Open every
-   new PNG in `tests/xpui/golden/<app>/` and confirm it shows the screen the
-   walks ending there name; run again, it must pass.
-6. If the app has files that draw nothing, add a crate in `tests/xpui/unit/`
-   (copy `unit/lightsout/`; it `#[path]`-includes the app's files) and add it
-   to the workspace members.
-7. `make test`. Commit the scenarios, the goldens and the unit tests with the
-   app.
-
-For a **change** to how an app draws (a refactor, a new xpui component, a
-framework migration), work one app at a time. The committed goldens are the
-reference, so there is nothing to record first.
-
-1. Change one app, then run `make xpui-screens APP=<app>`.
-2. Each failure names what moved (`text 'How to Play' moved +0,+2`) and
-   writes a diff image to `build/screen-diffs/<app>/` (red = moved beyond
-   tolerance). Look at it.
-3. Unintended: fix the code. Intended: tell the user what moved and why, then
-   `make xpui-bless APP=<app>` (never bless all apps for a one-app change)
-   and open the rewritten PNGs. If the change could look different in
-   landscape or on a large panel, open its pictures in `build/screens/<app>/`
-   too.
-4. A walk that now fails "did not reach its screen" means its tap missed the
-   new layout: re-aim the tap, don't delete the walk.
-5. `make test`, then commit the app with its blessed goldens before the next
-   app.
+The xpui apps (Rust, on the xpui framework: Book Nook, the launchers, the
+Rust versions of the C apps) live in the [dessen-apps](https://github.com/Free-Ink/dessen-apps)
+repository, with their screen tests (`dsn test`, from the Dessen CLI, on
+this repository's runner compiled into dsn) and unit tests. Its
+`AGENTS.md` has the recipe for testing one. A change here that moves what the
+runner draws or reports shows up in their goldens: run `make test` there too.
 
 ## Recipe: add a capability (one new call)
 
@@ -197,7 +165,8 @@ When an app needs something FreeInk/CrossPoint can do but no call exposes:
 
 Every screen you build follows these. The full version, with the reasons and a
 checklist, is [`docs/writing-apps.md`](docs/writing-apps.md#screen-standards);
-[`apps/xpui/nook`](apps/xpui/nook) is the reference implementation.
+Book Nook, [`apps/xpui/nook`](https://github.com/Free-Ink/dessen-apps/tree/main/apps/xpui/nook) in dessen-apps, is the
+reference implementation.
 
 1. **Bar, content, line.** A bar across the top (one line of body text + 16 px
    high), the content, and one line under it; all inside one margin. No host
@@ -229,8 +198,7 @@ checklist, is [`docs/writing-apps.md`](docs/writing-apps.md#screen-standards);
 9. **E-paper.** Redraw only on change; the same state draws the same picture;
    no animation.
 10. **Look at it.** Check each screen in the simulator before calling it done,
-    and leave a screen-test walk for every screen
-    ([Recipe: test an xpui app](#recipe-test-an-xpui-app)).
+    and leave a screen-test walk for every screen (dessen-apps' `AGENTS.md`).
     Game graphics follow [`docs/drawing-icons.md`](docs/drawing-icons.md).
 
 ## When NOT to proceed without asking

@@ -108,6 +108,54 @@ def app_headers(calls):
     return nums, out
 
 
+# rustfmt's layout (the repository's rustfmt.toml, otherwise its defaults), so
+# sdk/dessen.rs passes `rustfmt --check` as written: lines of at most 100
+# columns, a call's arguments on one line only within 60 of them, otherwise one
+# per line; the same for a signature's parameters, within the 100 columns.
+RS_WIDTH = 100
+RS_CALL_ARGS = 60
+# Calls with more arguments than this mirror the C API one to one, so clippy's
+# `too_many_arguments` is allowed on them.
+RS_MAX_ARGS = 7
+
+
+def rs_fn(indent, head, params, tail):
+    """`head(params...)tail` at `indent` columns, the signature of a fn."""
+    pad = " " * indent
+    one = f"{pad}{head}({', '.join(params)}){tail}"
+    if len(one) <= RS_WIDTH:
+        return one + "\n"
+    return f"{pad}{head}(\n" + "".join(f"{pad}    {p},\n" for p in params) + f"{pad}){tail}\n"
+
+
+def rs_arg(indent, arg):
+    """One argument of a vertical call, with its comma: a packed register's `|`
+    chain is broken before every `|` when it does not fit."""
+    pad = " " * indent
+    if len(pad) + len(arg.text) + 1 <= RS_WIDTH or not arg.parts:
+        return f"{pad}{arg.text},\n"
+    cont = f"\n{pad}    | "
+    return f"{pad}({cont.join(arg.parts)}) as usize,\n"
+
+
+def rs_call(indent, head, args, tail):
+    """`head(args...)tail` as an expression at `indent` columns: on one line, or
+    one argument per line."""
+    pad = " " * indent
+    flat = ", ".join(a.text for a in args)
+    one = f"{pad}{head}({flat}){tail}"
+    if len(flat) <= RS_CALL_ARGS and len(one) <= RS_WIDTH:
+        return one + "\n"
+    return f"{pad}{head}(\n" + "".join(rs_arg(indent + 4, a) for a in args) + f"{pad}){tail}\n"
+
+
+class RsArg:
+    """An argument as text, and the `|` parts of a packed register (else None)."""
+
+    def __init__(self, text, parts=None):
+        self.text, self.parts = text, parts
+
+
 def rust_module(calls):
     """App-side ecall wrappers for Rust (no_std). include!() into your app."""
     out = NOTE + "// App-side wrappers for Rust apps (no_std). `include!` this into your crate.\n\n"
@@ -115,10 +163,13 @@ def rust_module(calls):
         out += f"pub const DSN_SYS_{c['name'].upper()}: usize = {c['num']};\n"
     out += "\n"
     for k in range(MAX_SLOTS + 1):
-        params = "".join(f", a{i}: usize" for i in range(k))
+        params = ["n: usize"] + [f"a{i}: usize" for i in range(k)]
         # The inner `unsafe {}` is what edition 2024 requires (unsafe_op_in_unsafe_fn)
         # and is accepted silently by the older editions.
-        out += f"#[inline]\nunsafe fn dsn_call{k}(n: usize{params}) -> i32 {{\n    let r: i32;\n"
+        out += "#[inline]\n"
+        if len(params) > RS_MAX_ARGS:
+            out += "#[allow(clippy::too_many_arguments)]\n"
+        out += rs_fn(0, f"unsafe fn dsn_call{k}", params, " -> i32 {") + "    let r: i32;\n"
         out += '    unsafe {\n        core::arch::asm!(\n            "ecall",\n            in("a7") n,\n'
         out += "            out(\"a0\") r,\n" if k == 0 else "            inlateout(\"a0\") a0 => r,\n"
         out += "".join(f'            in("a{i}") a{i},\n' for i in range(1, k))
@@ -132,24 +183,38 @@ def rust_module(calls):
             sig.append(f"{rn(arg)}: &[u8]" if typ in ("str", "buf")
                        else f"{rn(arg)}: &mut [u8]" if typ == "out"
                        else f"{rn(arg)}: u32" if typ == "u32" else f"{rn(arg)}: i32")
-        vals = []
+        vals = [RsArg(f"DSN_SYS_{c['name'].upper()}")]
         for slot in c["slots"]:
             typ, arg, _ = slot[0]
             if typ == "ptr":
-                vals.append(f"{rn(arg)}.{'as_mut_ptr' if arg in outs else 'as_ptr'}() as usize")
+                vals.append(RsArg(f"{rn(arg)}.{'as_mut_ptr' if arg in outs else 'as_ptr'}() as usize"))
             elif typ == "len":
-                vals.append(f"{rn(arg)}.len()")
+                vals.append(RsArg(f"{rn(arg)}.len()"))
             elif typ in BITS:
                 parts = [(f"(({rn(a)} as u32 & {hex((1 << BITS[t]) - 1)}) << {s})" if s
                           else f"({rn(a)} as u32 & {hex((1 << BITS[t]) - 1)})") for t, a, s in slot]
-                vals.append("(" + " | ".join(parts) + ") as usize")
+                if len(parts) == 1:  # one field: its own parentheses are enough
+                    vals.append(RsArg(f"{parts[0]} as usize"))
+                else:
+                    vals.append(RsArg("(" + " | ".join(parts) + ") as usize", parts))
             else:
-                vals.append(f"{rn(arg)} as usize")
-        call = f"dsn_call{len(vals)}(DSN_SYS_{c['name'].upper()}{''.join(', ' + v for v in vals)})"
+                vals.append(RsArg(f"{rn(arg)} as usize"))
+        head = f"dsn_call{len(vals) - 1}"
         rtype = {"i32": " -> i32", "u32": " -> u32", None: ""}[c["ret"]]
-        body = (f"unsafe {{ {call} as u32 }}" if c["ret"] == "u32"
-                else f"unsafe {{ {call} }}" if c["ret"] == "i32" else f"unsafe {{ {call}; }}")
-        out += f"#[inline]\npub fn dsn_{c['name']}({', '.join(sig)}){rtype} {{ {body} }}\n"
+        out += "#[inline]\n"
+        if len(sig) > RS_MAX_ARGS:
+            out += "#[allow(clippy::too_many_arguments)]\n"
+        out += rs_fn(0, f"pub fn dsn_{c['name']}", sig, f"{rtype} {{")
+        if c["ret"] is None:  # a statement: rustfmt never keeps it on the block's line
+            out += "    unsafe {\n" + rs_call(8, head, vals, ";") + "    }\n"
+        else:
+            tail = " as u32" if c["ret"] == "u32" else ""
+            one = rs_call(13, head, vals, tail + " }")
+            if "\n" not in one.rstrip("\n"):
+                out += "    unsafe { " + one.lstrip()
+            else:
+                out += "    unsafe {\n" + rs_call(8, head, vals, tail) + "    }\n"
+        out += "}\n"
     return out
 
 

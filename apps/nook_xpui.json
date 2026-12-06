@@ -1,5 +1,0 @@
-{
-  "title": "Book Nook",
-  "description": "Decorate your bookshelf: a cozy logic puzzle, built with xpui",
-  "requires": ["touch"]
-}
