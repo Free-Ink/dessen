@@ -84,17 +84,17 @@ in the dessen-apps repository. In short:
 - **Bar, content, line**, inside one margin. The bar is one line of body text
   + 16 px high. No host title band when the bar says where you are.
 - **The bar:** on the root screen a bold label and detail at the left; on a
-  pushed screen a **back arrow** (three 3 px strokes, not xpui's thin
-  chevron), its title, and a rule under the bar (`Bare::pushed` in nook's
-  `src/view.rs`). Both start 8 px from the top; do not use
-  xpui's taller `NavigationScreen` header. Actions at the right as
-  outlined capsules: at most three, `?` (help) last.
+  pushed screen a **back arrow** (three 3 px strokes), its title, and a rule
+  under the bar. Both start 8 px from the top; xpui's `NavigationScreen`
+  draws this bar (its `title`, `detail` and back arrow). Actions at the
+  right as outlined capsules (its `toolbar`): at most three, `?` (help) last.
 - **Navigation is a stack:** a second page is a pushed screen
   (`xpui::present`), not a flag swapping the body. The back arrow pops it
   (`xpui::finish_screen`), and so does the system Back. Never "tap anywhere to
   go back".
-- **One primary button** (solid ink) per screen; the rest outlined. Ask before
-  destroying work, with `Modal::confirm`, only when there is work to lose.
+- **One primary button** (solid ink, `ButtonStyle::Prominent`) per screen;
+  the rest outlined. Ask before destroying work, with `Modal::confirm`, only
+  when there is work to lose.
 - **Tap targets** at least the bar's height, 8 px apart.
 - **Words:** firmware fonts; Title Case for titles, headings, buttons and
   dialog choices (`Next Shelf`), sentence case for sentences; one-line labels

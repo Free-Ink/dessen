@@ -31,6 +31,9 @@ int main(void) {
   dsn_fill_round(-32000, -32000, 32767, 32767, DSN_BLACK, 1, DSN_CORNERS_ALL);
   dsn_fill_round(10, 300, 40, 32767, DSN_BLACK, 4, DSN_CORNERS_ALL);
   dsn_stroke(400, 10, 32767, 100, DSN_BLACK, 3, 0, DSN_CORNERS_ALL);
+  // A stretch as big as the ABI allows, across two edges: sampled where it
+  // shows, not walked whole.
+  CHECK(31, dsn_bitmap(-32000, -32000, 32767, 32767, smiley, 8, 8, 8, DSN_BITMAP_MASK, DSN_BITMAP_STRETCH, DSN_BLACK, 0) == 0);
   // A crossing shape stays inside the app's own clip.
   dsn_set_clip(100, 100, 50, 50);
   dsn_fill_round(-10, 0, 200, 200, DSN_BLACK, 4, DSN_CORNERS_ALL);
@@ -41,6 +44,10 @@ int main(void) {
   dsn_fill(261, 771, 1, 25, DSN_LIGHT_GRAY);
   dsn_fill_round(150, 793, 100, 1, DSN_LIGHT_GRAY, 4, DSN_CORNERS_ALL);
   dsn_fill(150, 701, 100, 1, DSN_LIGHT_GRAY); // over black: replaces it, as any fill
+  // Bitmaps across an edge, turned, in the same strip: laid out by their full
+  // rect, as the SDK lays them out (the test compares the pixels).
+  CHECK(32, dsn_bitmap(w - 40, h - 32, 96, 24, smiley, 8, 8, 8, DSN_BITMAP_MASK, DSN_BITMAP_STRETCH, DSN_BLACK, 1) == 0);
+  CHECK(33, dsn_bitmap(300, h - 6, 20, 12, smiley, 8, 8, 8, DSN_BITMAP_BW, DSN_BITMAP_CENTER, DSN_BLACK, 2) == 0);
 
   int lh = dsn_line_height(DSN_FONT_BODY);
   unsigned m = dsn_measure_text("abcd", 4, DSN_FONT_BODY, 0);

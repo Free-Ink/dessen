@@ -6,17 +6,20 @@
 use crate::{DSN_API_VERSION, DSN_MAGIC, DSN_SYS_EXIT, dsn_exit};
 
 core::arch::global_asm!(
-    ".section .header, \"a\"",
+    // Pushed sections, so no later `global_asm!` lands in either.
+    ".pushsection .header, \"a\"",
     ".word {magic}",
     ".word __mem_size",
     ".word _start",
     ".word {version}",
-    ".section .text._start, \"ax\"",
+    ".popsection",
+    ".pushsection .text._start, \"ax\"",
     ".globl _start",
     "_start:", // the host sets sp to the top of guest memory
     "    call main",
     "    li a7, {exit}", // exit(main's return value)
     "    ecall",
+    ".popsection",
     magic = const DSN_MAGIC,
     version = const DSN_API_VERSION,
     exit = const DSN_SYS_EXIT,

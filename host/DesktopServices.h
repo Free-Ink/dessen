@@ -42,8 +42,9 @@ class DesktopServices : public Services {
   // launcher/home
   int recents(char* out, uint32_t cap) override;
   int recentShelf(uint32_t first, uint32_t count, char* out, uint32_t cap) override;
-  // The desktop has no covers. With fakeCovers set it makes one, a 2:3 portrait
-  // as tall as asked, so an app's cover buffers are measured at their worst.
+  // The desktop has no covers. With fakeCovers set it makes one, a 3:4 portrait
+  // as tall as asked (the widest cover an app takes; the firmware gives each at
+  // its book's own shape), so an app's cover buffers are measured at their worst.
   int bookCover(const char*, uint32_t height, uint8_t* out, uint32_t cap) override;
   bool fakeCovers = false;
   // The clock stopped at these unix seconds (the screen tests); -1 reads DESSEN_NOW,
@@ -88,6 +89,18 @@ class DesktopServices : public Services {
   // Recently added books in newest-first order.
   std::string addedFixture =
       "/books/dune.epub\tDune\tFrank Herbert\t-1\n/books/neuromancer.epub\tNeuromancer\tWilliam Gibson\t-1\n";
+  // The host's data, read from the storage root in place of the fixtures
+  // above, so a test gives an app the device it needs by writing files, as it
+  // gives it storage. One file so far: <fsRoot>/.dessen/shelf.tsv, the shelf.
+  // A book a line, "path\ttitle\tauthor\tprogress": a path of 1 to 511 bytes
+  // from "/", a title and an author of up to 255 bytes, and a progress of 0 to
+  // 100 for a book opened (a recent book, listed first, in the file's order)
+  // or -1 for one only added (listed after them). A blank line is an entry the
+  // firmware could not read, among the added ones; an empty file, no books.
+  // Without the file (or without storage) the fixtures stay. False, with the
+  // file and line in `error`, for a file that is not that.
+  bool readHostData(std::string& error);
+  static constexpr const char* kShelfFile = "/.dessen/shelf.tsv";
 
  private:
   time_t desktopNow() const;

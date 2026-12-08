@@ -9,6 +9,10 @@
 // stdin taps there, `T<x>,<y>;` long-presses there, and ^ v < > swipe up,
 // down, left and right.
 //
+// DESSEN_FS_ROOT=<dir> is the app's storage, and holds what the firmware
+// would give it: <dir>/.dessen/shelf.tsv, when there is one, is the shelf in
+// place of the runner's three books (DesktopServices::readHostData).
+//
 // Measuring: DESSEN_COVERS=1 makes full-size covers, and DESSEN_PAINT="<heap
 // start> <heap length> <stack start>" fills the heap arena and the stack area
 // with a pattern before the run and prints their high-water marks after it

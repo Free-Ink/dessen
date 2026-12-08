@@ -7,7 +7,10 @@
 //!   `abi/freeink.api` exactly as the C header is;
 //! - the **constants** from `sdk/dessen_abi.h` (`DSN_EV_*`, `DSN_FONT_*`, …);
 //! - with the default `rt` feature, the **image header, entry point and panic
-//!   handler** (what `crt0.S` is for a C app) and the link script;
+//!   handler** (what `crt0.S` is for a C app) and the link script, and a
+//!   small `memcpy`, `memmove` and `memset` in place of compiler_builtins'
+//!   (about 300 bytes for the three, not 1.6 KB; only where cargo links the
+//!   app: the Makefile's gcc-linked staticlib apps keep compiler_builtins');
 //! - with the `heap` feature, an **allocator** over a static array, for apps
 //!   that use `alloc` (see [`heap!`]).
 //!
@@ -57,6 +60,8 @@ pub use abi::*;
 mod rt;
 #[cfg(all(feature = "rt", target_arch = "riscv32"))]
 pub use rt::PANIC_EXIT_CODE;
+#[cfg(all(feature = "rt", target_arch = "riscv32"))]
+mod mem;
 
 #[cfg(feature = "heap")]
 pub mod heap;

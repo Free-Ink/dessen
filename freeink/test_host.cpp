@@ -201,7 +201,109 @@ static void testDesktopStorage() {
   assert(std::distance(fs::directory_iterator(storage), fs::directory_iterator()) == 3);
   assert(service.fetchStart("https://example.test/book", "/saved") == sizeof replacement);
   assert(service.fsRead("/saved", output, sizeof output) == sizeof replacement);
+
+  // A URL's fixture file has the characters Windows forbids in a file name as
+  // %XX, so fixtures check out anywhere; the URL's own characters never name it.
+  const auto fixture = [&](const char* name, const char* text) {
+    FILE* file = fopen((fixtures / "example.test" / name).c_str(), "wb");
+    assert(file && fputs(text, file) >= 0 && fclose(file) == 0);
+  };
+  fixture("export-link%3Ftz=0", "query");
+  fixture("a%3Ab%2Ac%22d%3Ce%3Ef%7Cg%5Ch%09i", "forbidden");
+  fixture("plain?tz=0", "unencoded");
+  uint8_t answer[64];
+  const auto get = [&](const char* url) {
+    const std::string head = std::string("GET ") + url + "\n";
+    const int len = service.netStart(head.c_str(), nullptr, 0, answer, sizeof answer);
+    return len < 0 ? std::to_string(len) : std::string(reinterpret_cast<char*>(answer) + 4, len); // after the status
+  };
+  assert(get("https://example.test/export-link?tz=0") == "query");
+  assert(get("https://example.test/a:b*c\"d<e>f|g\\h\ti") == "forbidden");
+  assert(get("https://example.test/plain?tz=0") == std::to_string(DSN_ERR_IO));
+  assert(service.fetchStart("https://example.test/export-link?tz=0", "/query") == 5);
   fs::remove_all(base);
+}
+
+// The host's data comes from the storage root by one rule: .dessen/shelf.tsv,
+// when there is one, is the shelf; without it the fixtures stay. The opened
+// books (a progress) are the recents and come first; a bad line is refused
+// with its number, before anything is replaced.
+static void testShelfFile() {
+  namespace fs = std::filesystem;
+  std::string prefix = (fs::temp_directory_path() / "dessen-shelf-XXXXXX").string();
+  assert(mkdtemp(prefix.data()));
+  const fs::path root = prefix;
+  const auto write = [&](const std::string& text) {
+    FILE* file = fopen((root / ".dessen" / "shelf.tsv").c_str(), "wb");
+    assert(file && fwrite(text.data(), 1, text.size(), file) == text.size() && fclose(file) == 0);
+  };
+  std::string error;
+  dessen::DesktopServices none(""), bare(root.string());
+  const std::string recents = none.recentsFixture, added = none.addedFixture;
+  assert(none.readHostData(error) && bare.readHostData(error) && error.empty());
+  assert(bare.recentsFixture == recents && bare.addedFixture == added);
+
+  fs::create_directory(root / ".dessen");
+  write("");
+  dessen::DesktopServices empty(root.string());
+  char row[DSN_SHELF_RECORD_MAX];
+  assert(empty.readHostData(error));
+  assert(empty.recentShelf(0, 1, row, sizeof row) == 0 && empty.recents(row, sizeof row) == 0);
+
+  // The longest record a shelf holds, among an added book, a blank entry and
+  // a second opened one: opened first, in the file's order.
+  const std::string longest = "/" + std::string(DSN_BOOK_PATH_MAX - 1, 'p') + "\t" + std::string(255, 't') + "\t" +
+                              std::string(255, 'a');
+  write("/books/added.epub\tAdded\tA. Writer\t-1\n" + longest + "\t100\n\n/books/b.epub\tB\t\t0");
+  dessen::DesktopServices shelf(root.string());
+  assert(shelf.readHostData(error));
+  assert(shelf.recentsFixture == longest + "\t100\n/books/b.epub\tB\t\t0\n");
+  std::vector<std::string> rows;
+  for (int index = 0;; ++index) {
+    const int len = shelf.recentShelf(index, 1, row, sizeof row);
+    if (len <= 0) break;
+    rows.emplace_back(row, len);
+  }
+  assert(rows.size() == 4 && rows[0] == longest + "\t-1\n" && rows[1] == "/books/b.epub\tB\t\t-1\n");
+  assert(rows[2] == "/books/added.epub\tAdded\tA. Writer\t-1\n" && rows[3] == "\n");
+  assert(shelf.bookProgress("/books/b.epub") == 0 && shelf.bookProgress("/books/added.epub") == -1);
+
+  // Each of these is refused, naming its line; the fixtures stay as they were.
+  const char* bad[] = {"/books/a.epub Title Author 5",         "/books/a.epub\tTitle\tAuthor",
+                       "/books/a.epub\tT\tA\t5\textra",        "books/a.epub\tT\tA\t5",
+                       "\tT\tA\t5",                            "/books/a.epub\tT\tA\t101",
+                       "/books/a.epub\tT\tA\t-2",                "/books/a.epub\tT\tA\tfive",
+                       "/books/a.epub\tT\tA\t5\r"};
+  for (const char* line : bad) {
+    write("/books/fine.epub\tFine\tWriter\t5\n" + std::string(line) + "\n");
+    dessen::DesktopServices refused(root.string());
+    error.clear();
+    assert(!refused.readHostData(error) && refused.recentsFixture == recents);
+    assert(error.find(".dessen/shelf.tsv:2: a book is path<TAB>title<TAB>author<TAB>progress") != std::string::npos);
+  }
+  for (const std::string& line : {"/" + std::string(DSN_BOOK_PATH_MAX, 'p') + "\tT\tA\t5",
+                                  "/b\t" + std::string(256, 't') + "\tA\t5", "/b\tT\t" + std::string(256, 'a') + "\t5"}) {
+    write(line);
+    dessen::DesktopServices refused(root.string());
+    assert(!refused.readHostData(error) && error.find("shelf.tsv:1:") != std::string::npos);
+  }
+  fs::remove(root / ".dessen" / "shelf.tsv");
+  fs::create_directory(root / ".dessen" / "shelf.tsv");
+  dessen::DesktopServices folder(root.string());
+  assert(!folder.readHostData(error) && error.find("shelf.tsv: not a file") != std::string::npos);
+  fs::remove_all(root);
+}
+
+// DESSEN_COVERS' fake covers are the widest an app takes: 3:4, as tall as
+// asked, refused when they do not fit.
+static void testFakeCovers() {
+  dessen::DesktopServices services("");
+  uint8_t cover[1024];
+  assert(services.bookCover("/books/dune.epub", 92, cover, sizeof cover) == 0);
+  services.fakeCovers = true;
+  assert(services.bookCover("/books/dune.epub", 92, cover, sizeof cover) == 4 + 9 * 92);
+  assert((cover[0] | cover[1] << 8) == 69 && (cover[2] | cover[3] << 8) == 92);
+  assert(services.bookCover("/books/dune.epub", 200, cover, sizeof cover) == DSN_ERR_TOO_BIG);
 }
 
 static void testHome(const char* path) {
@@ -501,6 +603,9 @@ int main(int argc, char** argv) {
       assert(follows({"line 1,439 - 10,798 w2", "triangle 0,0 10,0 10,799", "triangle 0,0 10,799 0,799", "fill 0,0 480x767 c4 r1 k0",
                       "fill 10,300 40x500 c4 r4 k3", "fill 400,10 80x3 c4"}));
     }
+    // A 32767-wide stretch across two edges is sampled where it shows: one
+    // run of rows, all on its last source row, not a billion pixels.
+    assert(shows("bitmap 0,0 480x767 src 480x1"));
     // Nothing the target is handed lies far off the panel.
     for (const auto& op : target.ops) {
       if (op.rfind("clip", 0) == 0) continue;
@@ -555,6 +660,25 @@ int main(int argc, char** argv) {
     }
     for (int i = 0; i < 25; i++)
       assert(inked(261, 771 + i) == ((261 + 771 + i) % 2 == 1) && !inked(260, 771 + i) && !inked(262, 771 + i));
+    // drawtest's bitmaps across the right and bottom edges, a turned stretch
+    // and a turned centred one, are the pixels FreeInk's sampler draws for
+    // their full rects.
+    static const uint8_t smiley[8] = {0x3c, 0x42, 0xa5, 0x81, 0xa5, 0x99, 0x42, 0x3c};
+    Snapshot sdk(480, 800);
+    freeink::ui::BitmapRef face;
+    face.data = smiley, face.width = 8, face.height = 8, face.progmem = false;
+    face.format = freeink::ui::BitmapFormat::Mask1;
+    sdk.target.bitmap(freeink::ui::Rect{440, 768, 96, 24}, face, freeink::ui::BitmapMode::Stretch,
+                      freeink::ui::Paint::solid(freeink::ui::Color::Black), freeink::ui::Rotation::CW90);
+    face.format = freeink::ui::BitmapFormat::BW1;
+    sdk.target.bitmap(freeink::ui::Rect{300, 794, 20, 12}, face, freeink::ui::BitmapMode::Center,
+                      freeink::ui::Paint::solid(freeink::ui::Color::Black), freeink::ui::Rotation::R180);
+    const auto sdkInked = [&](int x, int y) { return !(sdk.fb[y * sdk.rowBytes + x / 8] & (0x80 >> (x % 8))); };
+    int ink = 0;
+    for (int y = 768; y < 800; y++)
+      for (int x = 290; x < 480; x++)
+        if (x < 330 || x >= 440) assert(inked(x, y) == sdkInked(x, y)), ink += inked(x, y);
+    assert(ink > 100);
   }
 
   // Safe area: with bezel insets the app's (0,0) moves inside them, clear
@@ -648,6 +772,8 @@ int main(int argc, char** argv) {
   testPkcs12();       // PKCS#12 parse + blob layout
   testDesktopStorage();
   testHome(argv[8]);
+  testShelfFile();
+  testFakeCovers();
   testManifest();
 
   puts("freeink binding: PASS");

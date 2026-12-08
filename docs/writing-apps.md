@@ -70,8 +70,13 @@ The desktop runner prints each drawing call and reads a key from stdin as an
 event: `c` confirm, `b` back, `p` prev, `n` next. The desktop runner enables file
 access when you set `DESSEN_FS_ROOT` to the directory the app may use. Set
 `DESSEN_NET_ROOT` to enable local HTTP fixtures. A request for
-`https://example.test/hello` reads `example.test/hello` inside that root. An
-optional `hello.status` file supplies the HTTP status. Fetching to a file
+`https://example.test/hello` reads `example.test/hello` inside that root. The
+characters a Windows file name cannot hold (`\ : * ? " < > |` and control
+characters) are written as `%XX` in the file's name, so fixtures can be
+committed and checked out anywhere: `https://example.test/list?page=2` reads
+`example.test/list%3Fpage=2`, and `example.test:8080/x` reads
+`example.test%3A8080/x`. Nothing else is decoded or encoded. An optional
+`hello.status` file supplies the HTTP status. Fetching to a file
 requires both roots. Choose directories that contain only data intended for the app.
 
 ## The shape of every app
@@ -270,7 +275,7 @@ few rules keep spacing honest. `apps/home.c` follows all of them.
 Every screen of every app follows these, whatever language it is written in.
 They are what makes an app feel like part of the device rather than a demo.
 Book Nook ([`apps/xpui/nook`](https://github.com/Free-Ink/dessen-apps/tree/main/apps/xpui/nook) in dessen-apps) is the
-reference: its `view.rs` lays out both of its screens this way.
+reference: its `screen.rs` lays out both of its screens this way.
 
 ### Anatomy: bar, content, line
 
@@ -291,7 +296,8 @@ A screen is three bands inside one side margin:
   you can do.
 - **The content** takes what is left and sizes itself from it.
 - **The line** under the content is one short sentence, or the screen's one
-  primary button when there is a next step.
+  primary button when there is a next step (xpui: `NavigationScreen::hint`,
+  or a `footer` with a `ButtonStyle::Prominent` button).
 - **Margins** come from xpui's layout metrics (`Theme::content_area()`, which
   the backend fills in; nothing to do with the firmware's visual theme), or a
   single gutter constant in C. Every band uses the same one.
@@ -306,21 +312,20 @@ A screen is three bands inside one side margin:
 | Right | actions, as outlined capsule buttons | actions, if any |
 
 - **Every screen's bar starts 8 px from the top of the panel**, so a pushed
-  screen's title sits where the root screen's label did. xpui's own header
-  (`NavigationScreen`) is placed by xpui's layout metrics, its `Theme`: a top
-  padding and then a taller band, which leaves a wide empty strip above the
-  title. Do not use it. (The panel's safe area still adds its own inset above
+  screen's title sits where the root screen's label did. xpui's
+  `NavigationScreen` draws this bar: on dessen its `Theme` puts it 8 px down
+  and a body line + 16 px tall, with the screen's title and its `detail` on
+  the left. (The panel's safe area still adds its own inset above
   everything an app draws; that is the device's, not yours to remove.)
 - **Every screen's bar has a rule under it**, across the full width (on e-paper
   a title with nothing under it does not read as a title; xpui's
   `NavigationScreen::bar_rule(false)` drops it for a screen that needs to).
-  A pushed screen's bar also has a back arrow before the title. xpui's header
-  has no way back in it, so the app's root view draws the bar: see
-  `Bare::pushed` in nook's `src/view.rs` (dessen-apps).
-- **The back arrow is drawn in three 3 px strokes** (`paint::back_arrow`), half
-  the bar's height long. xpui's own chevron icon is one pixel thin and
-  looks faint beside bold type; do not use it for this.
-- At most three actions. Help is `?`, and is the rightmost.
+  A pushed screen's bar also has a back arrow before the title:
+  `NavigationScreen` draws it on any screen the navigator can go back from.
+- **The back arrow is drawn in three 3 px strokes** (xpui's `BackArrow`), a
+  line of body text tall.
+- At most three actions (`NavigationScreen::toolbar`, bordered
+  `PushButton`s). Help is `?`, and is the rightmost.
 - An action is a word (`New`) unless a symbol is universal (`?`, the back
   arrow). Do not invent icons for verbs.
 
@@ -340,7 +345,9 @@ A screen is three bands inside one side margin:
 ### Buttons and taps
 
 - **Outlined capsule** = an ordinary action. **Solid ink capsule** = the one
-  primary action on the screen (`Next Shelf`). Never two solid buttons.
+  primary action on the screen (`Next Shelf`). Never two solid buttons. In
+  xpui: `ButtonStyle::Bordered` (a `PushButton`'s default) and
+  `ButtonStyle::Prominent`.
 - **A tap target is at least the bar's height** in both directions, with 8 px
   between neighbours. Make the whole row or cell tappable, not just its glyph.
 - **Ask before destroying work**, with the host's own dialog (`Modal::confirm`),
@@ -447,6 +454,26 @@ a GitHub Action an app's own repository runs them with; its
 `docs/scenarios.md` is the reference. The xpui apps in dessen-apps are tested
 this way, with unit tests on the host for their logic.
 
+### Test data
+
+On a device the firmware gives an app its world: the files on the card, the
+books on the shelf. On the desktop the test gives it, as a folder, and the
+same folder serves every app: there is nothing to add to dessen or `dsn` for
+an app's data. The folder is the app's storage (`DESSEN_FS_ROOT`; in a walk,
+`fs=<folder>`, which `dsn` copies first, so a run never writes to your
+tests). What the firmware itself would hand over is read from files under
+`.dessen/` in it; without them the runner keeps its own:
+
+| File | What it gives | Without it |
+| --- | --- | --- |
+| `.dessen/shelf.tsv` | `dsn_recents`, `dsn_recent_shelf` and `dsn_book_progress`: a book a line, `path<TAB>title<TAB>author<TAB>progress`. A path of 1 to 511 bytes from `/`, a title and an author of up to 255 bytes, a progress of 0 to 100 for a book opened (a recent book; they come first, in the file's order) or -1 for one only added. A blank line is an entry the firmware could not read. An empty file is an empty shelf. | Dune (37%) and Hyperion (5%) opened, Neuromancer added |
+
+A line that breaks these rules stops the run (exit 2) with the file and line.
+Network fixtures are a second folder, `DESSEN_NET_ROOT` (`net=<folder>` in a
+walk), laid out as [Your first app](#your-first-app) describes. dessen-apps' `tests/xpui/fixtures/` has
+examples: an empty and a full shelf, a reading log, and a sync account with
+its server.
+
 ### Describing what you drew
 
 A test can find a text or a button from the draw calls alone, but not what a
@@ -505,8 +532,10 @@ The desktop runner takes, besides the keys and taps above, `T<x>,<y>;` (a
 long press) and `^ v < >` (swipes). `DESSEN_TRACE=detail` prints every argument
 of every draw call, `DESSEN_SNAPSHOT=<file.png>` draws with FreeInk's
 framebuffer target and real fonts and writes the last frame there,
-`DESSEN_NOW=<unix seconds>` stops the clock, and `DESSEN_SEED=<n>` makes the
-random numbers the same on every run.
+`DESSEN_NOW=<unix seconds>` stops the clock, `DESSEN_SEED=<n>` makes the
+random numbers the same on every run, and `DESSEN_COVERS=1` makes full-size
+covers. The shelf and other host data come from the storage root ([Test
+data](#test-data)).
 
 ## Reacting to firmware events
 

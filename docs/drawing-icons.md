@@ -226,7 +226,8 @@ Inverted text (`DSN_TEXT_INVERTED`) gives paper digits on an ink plaque.
 - **Keep ink in shapes and type.** No large black panels, no inverted
   screens.
 - **Count draw calls.** Each one crosses into the host. Book Nook's whole
-  screen is about 500 calls empty and 800 full; one plant is 30 to 70. Aim
+  screen is about 700 calls empty (800 with a focus ring) and 970 solved; one
+  plant is 30 to 70. Aim
   for tens per piece and under a thousand per screen.
 - **Prefer one big primitive to a loop of small ones.** Two triangles, not a
   row of one-pixel rectangles per scanline. A rounded box, not a stack of
@@ -345,5 +346,5 @@ the exact proportions.
   depth; a paper back so ink objects have a clean ground.
 - **Marks.** Number plaques go outlined, solid, grey as a row fills; a plant
   touching another gets the `!` badge; a crossed-out cubby gets a small cross.
-- **Cost.** About 500 draw calls for the empty case and 30 to 70 per plant, in
-  an app that asks for under 45 KB.
+- **Cost.** About 700 draw calls for the empty case and 30 to 70 per plant, in
+  an app that asks for about 62 KB.

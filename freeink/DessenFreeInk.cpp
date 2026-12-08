@@ -394,6 +394,59 @@ uint32_t drawText(DrawTarget& target, View screen, int32_t x, int32_t y, int32_t
   return 0;
 }
 
+// The part of a bitmap laid out in `full` that falls in `part`, a piece of
+// it, drawn as FreeInk's sampler lays it out (forEachBitmapPixel: Center at
+// native size or Stretch nearest-neighbour, then rotated) but walking only
+// `part`: each run of rows that samples one source row goes to the target as
+// a 1-bit row, 1:1 across and stretched down the run. A 32767-wide stretch
+// across the edge costs what shows, not the billion pixels of its full rect.
+void drawBitmapPart(DrawTarget& target, Rect full, Rect part, const BitmapRef& src, bool stretch, Paint ink,
+                    Rotation rotation) {
+  const bool turned = rotation == Rotation::CW90 || rotation == Rotation::CCW90;
+  const int32_t bw = turned ? src.height : src.width, bh = turned ? src.width : src.height;
+  const int32_t dw = stretch ? full.width : bw, dh = stretch ? full.height : bh;
+  const int32_t x0 = full.x + (full.width - dw) / 2, y0 = full.y + (full.height - dh) / 2;
+  const int32_t rowBytes = (src.width + 7) / 8;
+  const auto inkAt = [&](int32_t sx, int32_t sy) {
+    int32_t px = sx, py = sy;
+    if (rotation == Rotation::CW90) px = sy, py = src.height - 1 - sx;
+    else if (rotation == Rotation::R180) px = src.width - 1 - sx, py = src.height - 1 - sy;
+    else if (rotation == Rotation::CCW90) px = src.width - 1 - sy, py = sx;
+    const bool bit = (src.data[py * rowBytes + px / 8] >> (7 - px % 8)) & 1;
+    return bit != (src.format == BitmapFormat::Mask1); // Mask1: a clear bit draws
+  };
+  constexpr int32_t piece = 2048; // pixels across per call
+  uint8_t row[piece / 8];
+  const int32_t top = part.y > y0 ? part.y : y0, bottom = part.bottom() < y0 + dh ? part.bottom() : y0 + dh;
+  for (int32_t y = top; y < bottom;) {
+    const int32_t sy = (y - y0) * bh / dh;
+    int32_t end = y + 1;
+    while (end < bottom && (end - y0) * bh / dh == sy) end++;
+    for (int32_t x = part.x; x < part.right(); x += piece) {
+      const int32_t n = part.right() - x < piece ? part.right() - x : piece;
+      memset(row, 0, static_cast<size_t>(n + 7) / 8);
+      bool any = false;
+      for (int32_t i = 0; i < n; i++) {
+        const int32_t dx = x + i - x0;
+        if (dx < 0 || dx >= dw || !inkAt(dx * bw / dw, sy)) continue;
+        row[i / 8] |= static_cast<uint8_t>(0x80 >> (i % 8));
+        any = true;
+      }
+      BitmapRef line;
+      line.data = row;
+      line.width = static_cast<uint16_t>(n);
+      line.height = 1;
+      line.format = BitmapFormat::BW1;
+      line.progmem = false;
+      if (any)
+        target.bitmap(Rect{static_cast<int16_t>(x), static_cast<int16_t>(y), static_cast<int16_t>(n),
+                           static_cast<int16_t>(end - y)},
+                      line, BitmapMode::Stretch, ink, Rotation::None);
+    }
+    y = end;
+  }
+}
+
 uint32_t drawBitmap(DrawTarget& target, View screen, int32_t x, int32_t y, int32_t w, int32_t h, const uint8_t* data,
                     uint32_t dataLen, uint32_t bw, uint32_t bh, uint32_t format, uint32_t mode, uint32_t color,
                     uint32_t rotation) {
@@ -416,19 +469,18 @@ uint32_t drawBitmap(DrawTarget& target, View screen, int32_t x, int32_t y, int32
   ref.progmem = false;
   const BitmapMode bm = mode == DSN_BITMAP_STRETCH ? BitmapMode::Stretch : BitmapMode::Center;
   // The sampler lays the image out relative to its rect, so a partly-off-screen
-  // bitmap must keep its FULL rect (right scale/centering) and be cropped by a
-  // clip, not by shrinking the rect (which would distort or re-centre it). Set
-  // the clip to the visible safe area, draw at the full rect, restore. If the
-  // target can't clip (e.g. the trace target in tests), fall back to the
-  // visible rect — correct for the common fully-on-screen case (vis == full).
+  // bitmap keeps its FULL rect (right scale and centring); shrinking the rect
+  // would distort or re-centre it. Handed whole, though, the SDK walks every
+  // pixel of that rect, shown or not. So a bitmap that shows whole goes to
+  // the target as it is, and one that does not is sampled here, over the part
+  // that shows within the app's clip, the same way: on any target, clipping
+  // or not, it lands where the full rect puts it.
   const Rect full{static_cast<int16_t>(x + screen.originX), static_cast<int16_t>(y + screen.originY),
                   static_cast<int16_t>(w), static_cast<int16_t>(h)};
-  const Rect prevClip = target.clipRect();
-  const Rect both = intersect(vis, prevClip); // within the app's clip, not instead of it
-  const bool clipped = target.setClipRect(both);
-  if (!clipped) target.bitmap(vis, ref, bm, paint(color), static_cast<Rotation>(rotation));
-  else if (!both.empty()) target.bitmap(full, ref, bm, paint(color), static_cast<Rotation>(rotation));
-  if (clipped) target.setClipRect(prevClip);
+  const Rect both = intersect(vis, target.clipRect()); // within the app's clip, not instead of it
+  if (both.empty()) return 0;
+  if (vis.width == w && vis.height == h) target.bitmap(full, ref, bm, paint(color), static_cast<Rotation>(rotation));
+  else drawBitmapPart(target, full, both, ref, bm == BitmapMode::Stretch, paint(color), static_cast<Rotation>(rotation));
   return 0;
 }
 

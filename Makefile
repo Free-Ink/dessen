@@ -91,6 +91,14 @@ test: $(if $(WITH_RUST),rust-check) all $(if $(WITH_RUST),rust)
 	printf nc | build/dessen build/home.bin | grep -q 'launch reader /books/hyperion.epub'
 	printf nnc | build/dessen build/home.bin | grep -q 'launch reader /books/neuromancer.epub'
 	build/dessen build/home.bin </dev/null | grep -q '37%'
+	@# The shelf from the storage root's .dessen/shelf.tsv: none, one opened book, a bad line.
+	@tmp=$$(mktemp -d); mkdir $$tmp/.dessen; : > $$tmp/.dessen/shelf.tsv; \
+	  DESSEN_FS_ROOT=$$tmp build/dessen build/home.bin </dev/null | grep -q 'No recent books'; a=$$?; \
+	  printf '/books/a.epub\tA Fixture Book\tAn Author\t42\n' > $$tmp/.dessen/shelf.tsv; \
+	  DESSEN_FS_ROOT=$$tmp build/dessen build/home.bin </dev/null | grep -q 'A Fixture Book'; b=$$?; \
+	  printf '/books/a.epub A Fixture Book\n' > $$tmp/.dessen/shelf.tsv; \
+	  DESSEN_FS_ROOT=$$tmp build/dessen build/home.bin </dev/null 2>&1 | grep -q 'shelf.tsv:1: a book is'; c=$$?; \
+	  rm -rf $$tmp; test $$a -eq 0 -a $$b -eq 0 -a $$c -eq 0 && echo 'shelf file: PASS'
 	printf nnnc | build/dessen build/minimal.bin | grep -q 'launch app /plugins/dice/app.bin'
 	@for m in apps/*.json; do python3 -c 'import json,sys; r=json.load(open(sys.argv[1])).get("requires",[]); \
 	  sys.exit(0 if isinstance(r,list) and set(r)<={"touch","buttons"} else sys.argv[1]+": requires is a list of touch/buttons")' $$m || exit 1; done
@@ -174,9 +182,16 @@ build/selftest_rs.bin: sdk/rust/Cargo.toml sdk/rust/build.rs $(wildcard sdk/rust
 	    --features heap --example selftest_rs --target-dir ../../build/rust
 	$(RISCV)objcopy -O binary $(RUST_SDK_OUT)/selftest_rs $@
 
-rust-sdk: build/selftest_rs.bin build/dessen
+build/memtest_rs.bin: sdk/rust/Cargo.toml sdk/rust/build.rs $(wildcard sdk/rust/src/*.rs) \
+                      sdk/rust/examples/memtest_rs.rs sdk/app.ld sdk/dessen_abi.h $(GEN)
+	cd sdk/rust && $(RUST_SDK) build --release --target riscv32im-unknown-none-elf \
+	    --example memtest_rs --target-dir ../../build/rust
+	$(RISCV)objcopy -O binary $(RUST_SDK_OUT)/memtest_rs $@
+
+rust-sdk: build/selftest_rs.bin build/memtest_rs.bin build/dessen
 	cd sdk/rust && $(RUST_SDK) test --features heap --lib --target-dir ../../build/rust
 	build/dessen build/selftest_rs.bin
+	build/dessen build/memtest_rs.bin
 	@echo "rust sdk: PASS"
 
 # Rust style and lints (rustfmt.toml): `make fmt` formats, `make lint` checks
@@ -195,7 +210,8 @@ lint: rust-check
 	cd sdk/rust && cargo fmt --check
 	rustfmt --check --edition 2024 $(RUST_FMT_CHECK)
 	cd sdk/rust && cargo clippy --quiet --color never --release --target riscv32im-unknown-none-elf \
-	    --features heap --lib --example selftest_rs --target-dir ../../build/rust -- -D warnings
+	    --features heap --lib --example selftest_rs --example memtest_rs \
+	    --target-dir ../../build/rust -- -D warnings
 	cd sdk/rust && cargo clippy --quiet --color never --features heap --lib --tests --target-dir ../../build/rust -- -D warnings
 	@echo "lint: PASS"
 
@@ -215,8 +231,8 @@ define readstats_check
 	  mkdir -p $$fs/.crosspoint $$api; \
 	  printf '{"username":"reader","password_obf":"","serverUrl":"https://sync.test/"}' > $$fs/.crosspoint/koreader.json; \
 	  tz=$$(python3 -c 'import time; print(-time.localtime().tm_gmtoff // 60)'); \
-	  printf '{"path":"/api/v1/stats/sessions/export?export_token=t","sessions":32}' > "$$api/export-link?tz=$$tz"; \
-	  python3 tools/readstats_fixture.py $$net; mv $$net/.crosspoint/reading_sessions.jsonl "$$api/export?export_token=t"; \
+	  printf '{"path":"/api/v1/stats/sessions/export?export_token=t","sessions":32}' > "$$api/export-link%3Ftz=$$tz"; \
+	  python3 tools/readstats_fixture.py $$net; mv $$net/.crosspoint/reading_sessions.jsonl "$$api/export%3Fexport_token=t"; \
 	  out=$$(printf 'csecret\nb' | DESSEN_FS_ROOT=$$fs DESSEN_NET_ROOT=$$net build/dessen $(1)); \
 	  test -s $$fs/.crosspoint/reading_sessions.jsonl; rc=$$?; rm -rf $$fs $$net; \
 	  echo "$$out" | grep -q 'Import from CrossPoint Sync' && echo "$$out" | grep -q -- ' 5h 45m$$' && test $$rc -eq 0 \

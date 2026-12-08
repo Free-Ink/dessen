@@ -47,6 +47,7 @@ void Session::emit(const std::string& line) {
 }
 
 int Session::start() {
+  if (!services_.readHostData(error_)) return ended_ = true, 2;
   FILE* f = fopen(config_.image.c_str(), "rb");
   // As perror() words it: the runner printed it so before the session.
   if (!f) return error_ = config_.image + ": " + strerror(errno), ended_ = true, 2;

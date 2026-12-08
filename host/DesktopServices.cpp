@@ -124,11 +124,25 @@ int replaceFile(const std::string& root, const char* path, Write write) {
   return DSN_ERR_IO;
 }
 
+// A URL's fixture file: <host><path>, the characters a file name cannot hold
+// on Windows (\ : * ? " < > |, and control characters) written as %XX, so
+// fixtures can be committed and checked out anywhere: a request for
+// https://sync.test/export-link?tz=0 reads sync.test/export-link%3Ftz=0.
 std::string fixturePath(std::string_view url) {
   const auto scheme = url.find("://");
   if (scheme != std::string_view::npos) url.remove_prefix(scheme + 3);
   if (url.empty() || url.front() == '/' || url.back() == '/') return {};
-  return "/" + std::string(url);
+  std::string path = "/";
+  for (const char letter : url) {
+    const auto byte = static_cast<unsigned char>(letter);
+    if (byte < 0x20 || byte == 0x7f || strchr("\\:*?\"<>|", letter)) {
+      static const char hex[] = "0123456789ABCDEF";
+      path += '%', path += hex[byte >> 4], path += hex[byte & 15];
+    } else {
+      path += letter;
+    }
+  }
+  return path;
 }
 
 
@@ -316,6 +330,45 @@ int DesktopServices::fsAppDir(char* out, uint32_t cap) {
 
 int DesktopServices::keystore(const char* path, const uint8_t* key, uint32_t n, uint32_t) {
   return fsWrite((std::string(path) + ".key").c_str(), key, n);
+}
+
+bool DesktopServices::readHostData(std::string& error) {
+  std::string leaf;
+  const Fd dir{openParent(fsRoot_, kShelfFile, leaf)};
+  struct stat st;
+  if (dir.value < 0 || (fstatat(dir.value, leaf.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0 && errno == ENOENT))
+    return true; // no storage, or no shelf file: the fixtures
+  const std::string name = fsRoot_ + kShelfFile;
+  FILE* file = openRegular(dir.value, leaf.c_str());
+  std::vector<uint8_t> data;
+  if (!file || readBounded(file, data, 1u << 20) < 0) return error = name + ": not a file of 1 MB at most", false;
+  std::string opened, added;
+  std::string_view text(reinterpret_cast<const char*>(data.data()), data.size());
+  for (int line = 1; !text.empty(); ++line) {
+    const size_t end = text.find('\n');
+    const std::string_view row = text.substr(0, end);
+    text.remove_prefix(end == std::string_view::npos ? text.size() : end + 1);
+    if (row.empty()) {
+      added += '\n';
+      continue;
+    }
+    const size_t first = row.find('\t'), second = row.find('\t', first + 1), third = row.find('\t', second + 1);
+    const bool fields = std::count(row.begin(), row.end(), '\t') == 3;
+    const std::string_view path = row.substr(0, first), progress = fields ? row.substr(third + 1) : row;
+    const bool number = !progress.empty() && progress.size() <= 3 &&
+                        std::all_of(progress.begin(), progress.end(), [](char digit) { return digit >= '0' && digit <= '9'; });
+    const bool opening = number && atoi(std::string(progress).c_str()) <= 100;
+    if (!fields || path.empty() || path.front() != '/' || path.size() > DSN_BOOK_PATH_MAX ||
+        second - first - 1 > 255 || third - second - 1 > 255 || (!opening && progress != "-1"))
+      return error = name + ":" + std::to_string(line) +
+                     ": a book is path<TAB>title<TAB>author<TAB>progress: a path of 1 to 511 bytes from /, a title "
+                     "and an author of up to 255 bytes, a progress of -1 (added) or 0 to 100 (opened)",
+             false;
+    (opening ? opened : added).append(row).push_back('\n');
+  }
+  recentsFixture = std::move(opened);
+  addedFixture = std::move(added);
+  return true;
 }
 
 int DesktopServices::recents(char* out, uint32_t cap) {
@@ -597,7 +650,7 @@ int DesktopServices::keygenStart(uint32_t bits, uint8_t* pub, uint32_t pubCap, u
 
 int dessen::DesktopServices::bookCover(const char*, uint32_t height, uint8_t* out, uint32_t cap) {
   if (!fakeCovers || height == 0 || height > 2000) return 0;
-  const uint32_t w = height * 2 / 3, n = 4 + (w + 7) / 8 * height;
+  const uint32_t w = height * 3 / 4, n = 4 + (w + 7) / 8 * height;
   if (n > cap) return DSN_ERR_TOO_BIG;
   out[0] = w & 0xff, out[1] = w >> 8, out[2] = height & 0xff, out[3] = height >> 8;
   for (uint32_t i = 4; i < n; ++i) out[i] = static_cast<uint8_t>(i * 37);

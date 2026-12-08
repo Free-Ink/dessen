@@ -46,7 +46,9 @@ struct Arena<const N: usize>([u8; N]);
 
 /// The free list's head. Kept apart from the arena: a `&mut` to the state must
 /// not cover the bytes an app's live allocations point into, so the arena is
-/// only ever reached through a raw pointer.
+/// only ever reached through a raw pointer. `repr(C)` for the same reason as
+/// [`Heap`]'s: `head` is its first word.
+#[repr(C)]
 struct State {
     head: *mut Node,
     ready: bool,
@@ -54,6 +56,13 @@ struct State {
 
 /// An `N`-byte heap. Use it through [`heap!`](crate::heap!) as the global
 /// allocator, or call [`GlobalAlloc`] on it directly.
+///
+/// `repr(C)` fixes the layout tools read from outside the app: the arena at
+/// the symbol's address, then the state in the last 16 bytes (the arena is a
+/// whole number of 16-byte units), whose first word is the free list's head.
+/// The Dessen CLI's `dsn test --peaks` walks the free list from there after
+/// every step, to measure each step's own heap peak.
+#[repr(C)]
 pub struct Heap<const N: usize> {
     arena: UnsafeCell<Arena<N>>,
     state: UnsafeCell<State>,
@@ -347,6 +356,15 @@ mod tests {
     }
     fn lay(size: usize, align: usize) -> Layout {
         Layout::from_size_align(size, align).unwrap()
+    }
+
+    #[test]
+    fn the_state_is_in_the_last_16_bytes() {
+        // What `Heap`'s docs promise the tools that read it from outside.
+        assert_eq!(core::mem::offset_of!(Heap<100>, state), 112);
+        assert_eq!(core::mem::size_of::<Heap<100>>(), 128);
+        assert_eq!(core::mem::offset_of!(Heap<4096>, state), 4096);
+        assert_eq!(core::mem::offset_of!(State, head), 0);
     }
 
     #[test]
