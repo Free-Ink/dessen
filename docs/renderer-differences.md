@@ -39,7 +39,9 @@ pin removes this whole class; the rest of this page assumes it is current.
 | **Rounded stroke, some corners** | square corners drawn | an edge with no rounded corner and its square corners are not drawn (a device bug) | very, where used |
 | **Rounded fill, some corners, r > half a side** | radius clamped to half | clamped to the whole side | rare |
 | **Start of an app** | white | the previous screen, until the app draws over it | an app that does not clear |
+| **Small font's `J`** | a bare stem with no hook: the small font (freeink-sdk's `gallery_font.h`, Noto Sans 13 px, 1-bit) has no pixels for it, so "Jules" reads "\|ules" | the device font's J, with its hook | every small-font J; nothing clips it |
 | **Button hints** (`DESSEN_HINTS`) | four outlined boxes in a 40 px band | the theme's own hints, only in portrait on boards without touch | |
+| **`dsn_image_draw`** | stb_image decodes; the grey, the fitted size, the box filter and the Atkinson dither are the firmware's step for step (`host/Image.cpp`), and a progressive JPEG is cut to an eighth and smoothed up, as the device decodes it | JPEGDEC (JPEG) and CrossPoint's own PNG reader: IDCT rounding differs, so a JPEG's grey can be a level off and its dither differ in places. A JPEG one decoder reads and the other refuses (an unusual encoding) is `DSN_ERR_FORMAT` on one only. A board without PSRAM can answer `DSN_ERR_NO_MEMORY`; the desktop never does | scattered pixels of a photo; sizes and solid areas match |
 
 Identical by construction: black and white rounded fills, light-grey ink
 positions, bitmaps (both use `forEachBitmapPixel`), clipping, inverted text,

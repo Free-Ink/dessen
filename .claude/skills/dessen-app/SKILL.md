@@ -2,8 +2,8 @@
 name: dessen-app
 description: >-
   Author a dessen app — a small sandboxed program (C, Rust, or Zig) that runs
-  inside CrossPoint / FreeInk e-paper reader firmware via the ~1.3 KB RV32IM
-  interpreter in this repo. Use when someone wants to write, build, or debug a
+  inside CrossPoint / FreeInk e-paper reader firmware via the ~2.4 KB
+  RV32IMC/RV32IM interpreter in this repo. Use when someone wants to write, build, or debug a
   dessen app, add a new capability/syscall, make a custom home launcher, react
   to firmware events (reader.open/exit/end, book.downloaded, sleep.enter), read
   reading-stats from the session log, or draw a UI on the e-reader. Covers the
@@ -13,8 +13,8 @@ description: >-
 
 # Authoring a dessen app
 
-A dessen app is a freestanding **RV32IM** binary (no compressed/`C` ext, no
-float, ≤64 KB flat memory) that the firmware runs in-process. It draws through
+A dessen app is a freestanding **RV32IMC** binary (rv32imc by default; plain
+RV32IM works too; no float, ≤64 KB flat memory) that the firmware runs in-process. It draws through
 the FreeInk SDK and reaches the device only through system calls. Not flashed,
 not a browser script.
 
@@ -68,18 +68,18 @@ is the full human guide. This skill is the working map.
    Hand-write small helpers like the examples.
 4. Add `<name>` to `APPS` (and `SD_APPS` to launch it on a device) in the
    `Makefile`; add `apps/<name>.json` with `title` + `description` (+ `"home": true`
-   for a launcher; + `"requires": ["touch"]` or `["buttons"]` only if the app is
-   unusable without it).
+   for a launcher; + `"requires": ["touch"]`, `["buttons"]` or `["psram"]` only
+   if the app is unusable without it).
 5. `build/dessen build/<name>.bin` runs it on the desktop (`c/b/p/n` = events;
-   `DESSEN_BOARD=touch|buttons|both`, `DESSEN_MANIFEST=apps/<name>.json`).
+   `DESSEN_BOARD=touch|buttons|both`, `DESSEN_PSRAM=1`,
+   `DESSEN_MANIFEST=apps/<name>.json`).
 6. Add a self-check and run `make test`.
 
 ## Building screens
 
 Every screen follows the repo's screen standards. The full text is
 [`docs/writing-apps.md#screen-standards`](../../../docs/writing-apps.md#screen-standards)
-and the reference implementation is Book Nook, [`apps/xpui/nook`](https://github.com/Free-Ink/dessen-apps/tree/main/apps/xpui/nook)
-in the dessen-apps repository. In short:
+and the xpui apps in the dessen-apps repository follow them. In short:
 
 - **Bar, content, line**, inside one margin. The bar is one line of body text
   + 16 px high. No host title band when the bar says where you are.
@@ -87,10 +87,11 @@ in the dessen-apps repository. In short:
   pushed screen a **back arrow** (three 3 px strokes), its title, and a rule
   under the bar. Both start 8 px from the top; xpui's `NavigationScreen`
   draws this bar (its `title`, `detail` and back arrow). Actions at the
-  right as outlined capsules (its `toolbar`): at most three, `?` (help) last.
+  right as small icon buttons (its `toolbar`, `BarButton`): at most three,
+  `?` (help) last.
 - **Navigation is a stack:** a second page is a pushed screen
   (`xpui::present`), not a flag swapping the body. The back arrow pops it
-  (`xpui::finish_screen`), and so does the system Back. Never "tap anywhere to
+  (`xpui::dismiss`), and so does the system Back. Never "tap anywhere to
   go back".
 - **One primary button** (solid ink, `ButtonStyle::Prominent`) per screen;
   the rest outlined. Ask before destroying work, with `Modal::confirm`, only
@@ -121,7 +122,7 @@ xpui app is not done without screen tests and, for its logic, unit tests. The
 recipe is in dessen-apps' `AGENTS.md`; the scenario format, goldens and checks
 in the Dessen CLI's `docs/scenarios.md`. In short:
 
-- `tests/xpui/<app>.scenarios` (copy `nook.scenarios`): a walk per screen and
+- `tests/xpui/<app>.scenarios` (start from another app's): a walk per screen and
   state, each with `expect="..."`, tapping by label (`@Label`) where it can,
   and `check` lines under it that say in words what must be true
   (`check toggle "Wi-Fi" is state=on`, `check "Hyperion" below "Dune"`).
@@ -157,11 +158,16 @@ Groups an app can use:
   `dsn_line_height`, `dsn_bitmap`.
 - **For tests:** `dsn_describe(x, y, w, h, "kind\nlabel\nkey=value", len)` says what
   was drawn where (a device ignores it; the desktop records it, `dsn test` reads it).
-- **Text input:** `dsn_text_input` (the firmware runs its own on-screen keyboard).
+- **Text input:** `dsn_text_input` (the firmware runs its own on-screen keyboard);
+  `dsn_text_input_with` opens it on text to edit (an existing value).
 - **Storage** (scoped to the SD card): `dsn_fs_read` / `dsn_fs_read_at`
   (ranged, for files bigger than app memory) / `dsn_fs_write` / `dsn_fs_list` /
-  `dsn_fs_delete` / `dsn_fs_app_dir` / `dsn_keystore`.
-- **Network** (async): `dsn_net_request`, `dsn_fetch_to_sd`.
+  `dsn_fs_delete` / `dsn_fs_app_dir` / `dsn_keystore`; `dsn_image_draw` (a JPEG or PNG drawn straight into the frame, no pixels on the app's heap).
+- **Network** (async): `dsn_net_request`, `dsn_fetch_to_sd`, `dsn_http_request_to_sd`
+  (a request with headers, saved to a file), `dsn_http_response_head`;
+  `dsn_download_start` / `dsn_download_status` / `dsn_download_cancel` run the
+  same download while the app runs on (`DSN_EV_DOWNLOAD` events, its own bar
+  and Cancel). The firmware draws nothing for any of them: draw your popup first.
 - **Crypto:** `dsn_hash`, `dsn_aes_cbc`, `dsn_rsa_keygen/encrypt/decrypt/sign`,
   `dsn_pkcs12_parse`.
 - **Board:** `dsn_battery` (percent + power state in the 2nd byte, `DSN_PWR_*`),
@@ -208,10 +214,11 @@ each event carries: `docs/writing-apps.md#reacting-to-firmware-events`.
 
 ## Other languages
 
-Nothing is C-specific — an app is just an RV32IM image reached through `ecall`.
+Nothing is C-specific — an app is just an RV32IMC/RV32IM image reached through `ecall`.
 `make rust` / `make zig` build `apps/hello.rs` / `apps/hello.zig` against the
 **generated** wrappers `sdk/dessen.rs` / `sdk/dessen.zig` (same crt0.S + app.ld
-as C). Target plain `im`, never `imc` — a compressed instruction faults the VM.
+as C). Target `imc` (the default: smaller code) or `im`; `make test` runs both.
+A VM built with `-DDVM_RVC=0` refuses an `imc` image at load.
 `readstats.rs` is a full Rust example.
 
 ## Add a capability (one new call)
@@ -235,4 +242,4 @@ make size     # ESP32-C3 flash cost of the VM + binding
 ```
 
 The xpui apps build and test in dessen-apps: `make test` there, `make screens`,
-`make bless APP=nook` (after looking), `make unit`.
+`make bless APP=<app>` (after looking), `make unit`.
