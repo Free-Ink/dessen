@@ -7,7 +7,7 @@ binding runs on e-paper readers.**
 Dessen lets a [CrossPoint](https://github.com/crosspoint-reader/crosspoint-reader) /
 [FreeInk](https://github.com/Free-Ink/freeink-sdk) e-paper reader run small apps
 without flashing new firmware. An app is a tiny RISC-V binary that the firmware
-runs inside a ~1.3 KB interpreter, sandboxed so it only reaches the device
+runs inside a ~2.4 KB interpreter, sandboxed so it only reaches the device
 through calls the firmware hands it. It never touches the flash or the radio
 directly, but the firmware can offer it the screen, buttons, storage, network,
 crypto and the board sensors as curated, bounds-checked calls. Apps draw through
@@ -31,8 +31,8 @@ write it, drop it in `/plugins/`, launch it from the menu. The firmware stays
 one build; the apps are independent.
 
 It is **not** a VM that emulates an ESP32, a browser-script plugin, or a Lua
-engine. It is an interpreter for the RISC-V RV32IM instruction set with a
-sandbox, plus a set of system calls that map onto the FreeInk SDK. It runs real
+engine. It is an interpreter for the RISC-V RV32IM instruction set, and the
+compressed instructions of RV32IMC, with a sandbox, plus a set of system calls that map onto the FreeInk SDK. It runs real
 compiled machine code the way a RISC-V chip would, so there is no bytecode of its
 own and no garbage collector.
 
@@ -101,13 +101,17 @@ app.c ──(RISC-V GCC)──▶ app.bin ──┐
         └─▶ dispatch  (host side) │ firmware                    │
                                   │  ┌────────────┐   ┌────────┐│
                                   │  │ dessen VM  │──▶│ binding││──▶ FreeInk SDK
-                                  │  │ (RV32IM)   │◀──│ (calls)││    (draw, input, …)
+                                  │  │ (RV32IMC)  │◀──│ (calls)││    (draw, input, …)
                                   │  └────────────┘   └────────┘│
                                   └─────────────────────────────┘
 ```
 
-- **The VM** ([`vm/`](vm)) is a portable RV32IM interpreter. It bounds-checks
-  every memory access, so an app can never reach outside its own block.
+- **The VM** ([`vm/`](vm)) is a portable RV32IM interpreter that also decodes
+  the compressed (C) instructions, so it runs rv32imc apps (the default, about
+  a quarter smaller) and rv32im ones alike. It bounds-checks every memory
+  access, so an app can never reach outside its own block. An embedder can
+  build it without the compressed instructions (`-DDVM_RVC=0`): it then runs
+  rv32im apps only and refuses an rv32imc one at load.
 - **The call list** ([`abi/freeink.api`](abi/freeink.api)) is the single source
   of truth. [`tools/gen_api.py`](tools/gen_api.py) turns it into both the
   app-side wrappers and the firmware-side dispatch, so exposing a new capability
@@ -117,16 +121,45 @@ app.c ──(RISC-V GCC)──▶ app.bin ──┐
 - Apps carry their own logic; the firmware provides the device. The app API is a
   projection of the SDK, not a reimplementation.
 
-Flash cost on an ESP32-C3 (`-Os`): ~1.3 KB interpreter + ~6.7 KB binding ≈ **8 KB**.
+Flash cost on an ESP32-C3 (`-Os`): ~2.4 KB interpreter (~1.4 KB with
+`-DDVM_RVC=0`) + ~14.9 KB binding ≈ **17 KB** (`make size`).
 Most of the binding is the capability set (storage, crypto, network, board
 sensors, text input), and drawing is a small fraction of it. The crypto, network
 and storage *work* is not in that number. It reuses firmware code that is already
 there. Zero when the firmware build doesn't enable it.
 
+## RV32IMC or RV32IM: two choices
+
+Both are supported. A firmware picks which VM it ships, and an app picks how it
+is compiled. The image header says which an app is, so a mismatch is refused at
+load with a clear error, never run wrongly.
+
+**The firmware: which VM to compile in.**
+
+| VM | Flash (ESP32-C3, `-Os`) | Runs | How |
+|---|---|---|---|
+| With compressed instructions (default) | 2,404 B | rv32imc and rv32im apps | nothing to set |
+| Without (`DVM_RVC=0`) | 1,390 B | rv32im apps only; refuses an rv32imc one at load (`DVM_LOAD_RVC`) | `-DDVM_RVC=0` in the build flags (PlatformIO: `build_flags`) |
+
+**The app: which instruction set to compile for.**
+
+| App | Size | Runs on | How |
+|---|---|---|---|
+| rv32imc (default) | 14–28% smaller code than rv32im, about 21% typical across this repository's apps | a VM with compressed instructions | C: default; Rust: `riscv32imc-unknown-none-elf` (dsn's default); Zig: default |
+| rv32im | the full 32-bit encoding | every dessen VM | C: `make MARCH=rv32im`; Rust: `riscv32im-unknown-none-elf` (`[build] target` in the app's `.cargo/config.toml`); Zig: `zig build -Dcompressed=false` |
+
+**Why the default is compressed.** The VM's extra kilobyte of flash is paid once.
+An app's code is loaded into its 64 KB of memory, where it competes with its
+heap and stack, so the saving is RAM, in every app, on boards without PSRAM
+too. Any app over about 5 KB saves more RAM than the VM costs in flash. A
+firmware that runs only small apps, or wants the smallest VM, builds with
+`DVM_RVC=0`, and its apps build as rv32im. Details:
+[`docs/writing-apps.md`](docs/writing-apps.md#rv32imc-and-rv32im).
+
 ## Beyond e-paper
 
 The e-paper reader is the first binding. It is not the whole project. Take it
-away and what is left is reusable: a ~1.3 KB sandboxed RISC-V interpreter plus a
+away and what is left is reusable: a ~2.4 KB sandboxed RISC-V interpreter plus a
 generator that turns one `.api` file into both the app-side wrappers and the
 firmware-side sanitizing dispatch. The VM is portable C with no dependency but
 `memcpy`. Only [`freeink/`](freeink) is device-specific.
@@ -153,7 +186,7 @@ ESP32-C3 at `-Os` and measured directly (see Method), not quoted.
 
 | Approach | App is | Engine flash | Authoring | Why not |
 |---|---|---:|---|---|
-| **dessen** (this repo) | compiled RV32IM `.bin` | **~8 KB** (1.3 KB VM + 6.7 KB binding) | needs a compiler (a tool can hide it) | — chosen |
+| **dessen** (this repo) | compiled RV32IMC `.bin` | **~17 KB** (2.4 KB VM + 14.9 KB binding) | needs a compiler (a tool can hide it) | — chosen |
 | Lua 5.4 | `.lua` text file | ~119 KB¹ (141 KB full) | edit on the SD card, no toolchain | 15× the flash, GC on a 380 KB heap |
 | MicroQuickJS | `.js` text file | ~109 KB² | edit on the SD card, same language as plugin.js | 14× the flash, heavier RAM |
 | QuickJS (full) | `.js` text file | ~377 KB | full modern JS | won't fit the headroom |
@@ -168,7 +201,7 @@ ESP32-C3 at `-Os` and measured directly (see Method), not quoted.
 | Emulate an ESP32 in the ESP32 | an unmodified firmware `.bin` | n/a | — | infeasible: RAM, closed radio blobs, ~20–50× slowdown |
 | Extend `device.json` (declarative) | a JSON manifest | ~0 | edit on the SD card | can't compute anything (no games, tools, logic) |
 
-Every scripting-engine row would **also** need the same ~6.7 KB capability
+Every scripting-engine row would **also** need the same ~14.9 KB capability
 binding on top, plus its own interpreter heap in RAM, where the compiled-bin
 approach needs only the binding. The one thing the scripting engines win is authoring — editing a text
 file straight on the card, no compiler — which is what a host-side
@@ -198,7 +231,7 @@ library each engine pulls in. dessen's own number is reproduced by `make size`.
 ## Repo layout
 
 ```
-vm/            the RV32IM interpreter
+vm/            the RV32IM/RV32IMC interpreter
 sdk/           what an app links: dessen.h, generated headers, crt0.S, app.ld
 abi/freeink.api  the call list (source of truth); gen_api.py generates from it
 freeink/       the host binding onto FreeInk SDK types

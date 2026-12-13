@@ -4,12 +4,21 @@
 
 #include "../sdk/dessen_abi.h"
 
-int dvm_load(dvm_t *vm, uint8_t *mem, uint32_t len, uint32_t mem_cap) {
-  uint32_t h[4]; // magic, mem_size, entry, api_version
-  if (len < DSN_HEADER_SIZE || len > mem_cap) return 0;
+int dvm_check(const uint8_t *mem, uint32_t len, uint32_t mem_cap) {
+  uint32_t h[4]; // magic, mem_size, entry, api_version (| DSN_IMAGE_RVC)
+  if (len < DSN_HEADER_SIZE || len > mem_cap) return DVM_LOAD_INVALID;
   memcpy(h, mem, sizeof h);
-  if (h[0] != DSN_MAGIC || h[3] != DSN_API_VERSION) return 0;
-  if (h[1] < len || h[1] > mem_cap || (h[1] & 15) || h[2] >= len || (h[2] & 3)) return 0;
+  if (h[0] != DSN_MAGIC) return DVM_LOAD_INVALID;
+  if ((h[3] & ~DSN_IMAGE_RVC) != DSN_API_VERSION) return DVM_LOAD_VERSION;
+  if (!DVM_RVC && (h[3] & DSN_IMAGE_RVC)) return DVM_LOAD_RVC;
+  if (h[1] < len || h[1] > mem_cap || (h[1] & 15) || h[2] >= len || (h[2] & 3)) return DVM_LOAD_INVALID;
+  return DVM_LOAD_OK;
+}
+
+int dvm_load(dvm_t *vm, uint8_t *mem, uint32_t len, uint32_t mem_cap) {
+  uint32_t h[3]; // magic, mem_size, entry
+  if (dvm_check(mem, len, mem_cap) != DVM_LOAD_OK) return 0;
+  memcpy(h, mem, sizeof h);
   memset(mem + len, 0, h[1] - len);
   memset(vm, 0, sizeof *vm);
   vm->mem = mem;
@@ -19,9 +28,88 @@ int dvm_load(dvm_t *vm, uint8_t *mem, uint32_t len, uint32_t mem_cap) {
   return 1;
 }
 
-// ponytail: RV32IM only, no compressed (C) instructions. Apps are ~25% larger
-// than they could be; add a 16-bit decoder if app size starts to matter.
+// RV32IM, plus the compressed (C) instructions unless DVM_RVC is 0 (see
+// dessen_vm.h). An image may mix both freely: an RV32IM image never contains a
+// 16-bit instruction, so it runs exactly as before. DVM_RVC=0 leaves the
+// decoder out (and pc must then stay 4-aligned, as an RV32IM core requires).
 // ponytail: assumes a little-endian host (ESP32, x86, arm64 all are).
+
+#if DVM_RVC
+#ifdef __GNUC__
+#define DVM_NOINLINE __attribute__((noinline))
+#else
+#define DVM_NOINLINE
+#endif
+
+// RV32C: the 32-bit instruction a 16-bit one stands for, so one execute path
+// runs both. 0 (an illegal instruction) for every reserved encoding, the F/D
+// forms, the RV64/128-only forms and c.ebreak, which then trap like any
+// illegal 32-bit instruction. HINTs expand to their no-op 32-bit forms.
+#define BITS(lo, n) ((h >> (lo)) & ((1u << (n)) - 1))
+#define SX(v, n) ((uint32_t)((int32_t)((v) << (32 - (n))) >> (32 - (n))))
+static uint32_t encI(uint32_t imm, uint32_t rs1, uint32_t f3, uint32_t rd, uint32_t op) {
+  return imm << 20 | rs1 << 15 | f3 << 12 | rd << 7 | op;
+}
+static uint32_t encS(uint32_t imm, uint32_t rs2, uint32_t rs1, uint32_t f3) {
+  return (imm >> 5) << 25 | rs2 << 20 | rs1 << 15 | f3 << 12 | (imm & 31) << 7 | 0x23;
+}
+static uint32_t encJ(uint32_t o, uint32_t rd) {
+  return (o >> 20 & 1) << 31 | (o >> 1 & 0x3ff) << 21 | (o >> 11 & 1) << 20 | (o & 0xff000) | rd << 7 | 0x6f;
+}
+// The immediates, each computed only in the cases that use it.
+#define CI SX(BITS(12, 1) << 5 | BITS(2, 5), 6) // c.addi, c.li, c.lui, c.andi
+#define CL (BITS(10, 3) << 3 | BITS(6, 1) << 2 | BITS(5, 1) << 6) // c.lw, c.sw
+#define CJ SX(BITS(12, 1) << 11 | BITS(11, 1) << 4 | BITS(9, 2) << 8 | BITS(8, 1) << 10 | \
+              BITS(7, 1) << 6 | BITS(6, 1) << 7 | BITS(3, 3) << 1 | BITS(2, 1) << 5, 12)
+// Out of line, so the 32-bit path's loop keeps its registers.
+DVM_NOINLINE static uint32_t rvc(uint32_t h) {
+  const uint32_t rd = BITS(7, 5), rs2 = BITS(2, 5), rdp = 8 + BITS(7, 3), rs2p = 8 + BITS(2, 3);
+  switch ((h & 3) << 3 | h >> 13) {
+    case 000: { // c.addi4spn
+      const uint32_t u = BITS(11, 2) << 4 | BITS(7, 4) << 6 | BITS(6, 1) << 2 | BITS(5, 1) << 3;
+      return u ? encI(u, 2, 0, rs2p, 0x13) : 0;
+    }
+    case 002: return encI(CL, rdp, 2, rs2p, 0x03); // c.lw
+    case 006: return encS(CL, rs2p, rdp, 2);       // c.sw
+    case 010:
+    case 012: return encI(CI, h & 0x4000 ? 0 : rd, 0, rd, 0x13); // c.addi, c.nop; c.li
+    case 011:
+    case 015: return encJ(CJ, ~h >> 15 & 1);                     // c.jal; c.j
+    case 013:
+      if (rd == 2) { // c.addi16sp
+        const uint32_t i = SX(BITS(12, 1) << 9 | BITS(6, 1) << 4 | BITS(5, 1) << 6 | BITS(3, 2) << 7 | BITS(2, 1) << 5, 10);
+        return i ? encI(i, 2, 0, 2, 0x13) : 0;
+      }
+      return CI ? CI << 12 | rd << 7 | 0x37 : 0; // c.lui
+    case 014: { // c.srli, c.srai, c.andi, c.sub/xor/or/and
+      const uint32_t k = BITS(10, 2), alu = BITS(5, 2);
+      if (k == 2) return encI(CI, rdp, 7, rdp, 0x13);
+      if (h & 0x1000) return 0; // shamt[5] on RV32, or c.subw/c.addw
+      if (k < 2) return encI(k << 10 | rs2, rdp, 5, rdp, 0x13);
+      return encI((alu ? 0 : 0x400) | rs2p, rdp, 0x7640 >> alu * 4 & 7, rdp, 0x33);
+    }
+    case 016:
+    case 017: { // c.beqz, c.bnez
+      const uint32_t o = SX(BITS(12, 1) << 8 | BITS(10, 2) << 3 | BITS(5, 2) << 6 | BITS(3, 2) << 1 | BITS(2, 1) << 5, 9);
+      return (o >> 12 & 1) << 31 | (o >> 5 & 63) << 25 | rdp << 15 | (h >> 13 & 1) << 12 | (o >> 1 & 15) << 8 |
+             (o >> 11 & 1) << 7 | 0x63;
+    }
+    case 020: return h & 0x1000 ? 0 : encI(rs2, rd, 1, rd, 0x13); // c.slli
+    case 022: // c.lwsp
+      return rd ? encI(BITS(12, 1) << 5 | BITS(4, 3) << 2 | BITS(2, 2) << 6, 2, 2, rd, 0x03) : 0;
+    case 024:
+      if (rs2) return encI(rs2, h & 0x1000 ? rd : 0, 0, rd, 0x33); // c.add, c.mv
+      return rd ? encI(0, rd, 0, BITS(12, 1), 0x67) : 0;            // c.jalr, c.jr; c.ebreak
+    case 026: return encS(BITS(9, 4) << 2 | BITS(7, 2) << 6, rs2, 2, 2); // c.swsp
+    default: return 0;
+  }
+}
+#undef CI
+#undef CL
+#undef CJ
+#undef BITS
+#undef SX
+#endif
 
 void *dvm_ptr(dvm_t *vm, uint32_t addr, uint32_t len) {
   if (len > vm->mem_size || addr > vm->mem_size - len) return 0;
@@ -39,13 +127,31 @@ int dvm_run(dvm_t *vm, uint32_t budget, dvm_ecall_fn ecall, void *ctx) {
 #define SEXT(v, shift) ((uint32_t)((int32_t)(v) >> (shift)))
 
   for (; n < budget; n++) {
+#if DVM_RVC
+    // A 32-bit instruction, or a 16-bit one in its low half. Only in the
+    // block's last halfword is there room for nothing but a 16-bit one.
+    uint32_t in, len = 4;
+    if ((pc & 1) || pc > msz - 4) {
+      if ((pc & 1) || pc > msz - 2) FAULT(DVM_FAULT_MEM, pc);
+      in = mem[pc] | mem[pc + 1] << 8;
+      if ((in & 3) == 3) FAULT(DVM_FAULT_MEM, pc);
+    } else {
+      memcpy(&in, mem + pc, 4);
+    }
+    if ((in & 3) != 3) {
+      in = rvc(in & 0xffff);
+      len = 2;
+    }
+#else
     if ((pc & 3) || pc > msz - 4) FAULT(DVM_FAULT_MEM, pc);
     uint32_t in;
+    const uint32_t len = 4;
     memcpy(&in, mem + pc, 4);
+#endif
     const uint32_t rd = (in >> 7) & 31, f3 = (in >> 12) & 7, rs2 = (in >> 20) & 31, f7 = in >> 25;
     const uint32_t a = x[(in >> 15) & 31], b = x[rs2];
     const uint32_t immI = SEXT(in, 20);
-    uint32_t npc = pc + 4, v = 0;
+    uint32_t npc = pc + len, v = 0;
     int wr = 1;  // write v to rd
 
     switch (in & 0x7f) {

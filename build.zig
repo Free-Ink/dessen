@@ -3,11 +3,13 @@
 //!
 //!   zig build                  every app, as zig-out/bin/<name>_zig.bin
 //!   zig build run -Dapp=hello  one app on the desktop runner (c/b/p/n = events)
+//!   zig build -Dcompressed=false  RV32IM, for a VM built with DVM_RVC=0
 //!
 //! An image is linked exactly like the C apps: sdk/crt0.S for the header and
-//! entry point, sdk/app.ld for the memory layout, RV32IM with no compressed
-//! instructions. `make zig` builds the same app with gcc as the linker; this
-//! needs nothing but Zig (and, for `run`, the Makefile's desktop runner).
+//! entry point, sdk/app.ld for the memory layout, RV32IMC (compressed
+//! instructions) unless -Dcompressed=false. `make zig` builds the same app with
+//! gcc as the linker; this needs nothing but Zig (and, for `run`, the
+//! Makefile's desktop runner).
 //!
 //! The wrappers come from abi/freeink.api: run `python3 tools/gen_api.py` (or
 //! any make target) first when the ABI changes.
@@ -18,13 +20,18 @@ const std = @import("std");
 const apps = [_][]const u8{"hello"};
 
 pub fn build(b: *std.Build) void {
-    // The VM decodes RV32IM only: no compressed (C) instructions, no floats.
+    // The VM decodes RV32IM and, unless built with DVM_RVC=0, the compressed
+    // (C) instructions; no floats. crt0.S marks a compressed image's header.
+    const compressed = b.option(bool, "compressed", "Compressed (C) instructions (default: true)") orelse true;
     const target = b.resolveTargetQuery(.{
         .cpu_arch = .riscv32,
         .os_tag = .freestanding,
         .abi = .none,
         .cpu_model = .{ .explicit = &std.Target.riscv.cpu.generic_rv32 },
-        .cpu_features_add = std.Target.riscv.featureSet(&.{.m}),
+        .cpu_features_add = if (compressed)
+            std.Target.riscv.featureSet(&.{ .m, .c })
+        else
+            std.Target.riscv.featureSet(&.{.m}),
     });
     // Small by default, as `make zig` builds it: Debug pulls in Zig's panic and
     // stack-trace machinery, well past the 64 KB an app gets.
