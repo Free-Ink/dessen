@@ -25,6 +25,19 @@ uint32_t osRandom() {
   return device();
 }
 
+// Why the VM refused an image (dvm_check), for the error line.
+std::string refusal(int reason) {
+  switch (reason) {
+    case DVM_LOAD_VERSION:
+      return "built against another dessen API version: rebuild the app with this SDK";
+    case DVM_LOAD_RVC:
+      return "built with compressed instructions (rv32imc), which this runtime leaves out "
+             "(DVM_RVC=0): build the app for rv32im";
+    default:
+      return "not a valid dessen app";
+  }
+}
+
 }  // namespace
 
 Session::Session(const RunConfig& config)
@@ -75,9 +88,11 @@ int Session::start() {
   }
 
   if (!host_.load(mem_.data(), static_cast<uint32_t>(len), static_cast<uint32_t>(mem_.size())))
-    return error_ = "not a valid dessen app", ended_ = true, 2;
+    return error_ = refusal(dvm_check(mem_.data(), static_cast<uint32_t>(len), static_cast<uint32_t>(mem_.size()))),
+           ended_ = true, 2;
   seed = config_.seed | (config_.seed ? 1 : 0);
   host_.setRandom(config_.seed ? seeded : osRandom);
+  host_.setPsram(config_.psram);  // the board the manifest was checked against
   host_.setServices(&services_);
   if (config_.snapshot) {
     snapshot_ = std::make_unique<Snapshot>(screen_.width, screen_.height);
@@ -91,7 +106,14 @@ int Session::start() {
 
 void Session::run() {
   while (!ended_) {
-    if (waiting_) {
+    // A download gone silent (its fixture's .stall) moves no more: the input
+    // decides. A blocking one parks the app, so only Back reaches it, and
+    // stops it, as on a device; anything else is dropped.
+    const bool stalled = services_.downloadStalled();
+    const bool parked = stalled && host_.state() == State::Busy;
+    if (waiting_ && host_.downloadRunning() && !stalled) {
+      waiting_ = false;  // the background download's news is the next event
+    } else if (waiting_ || parked) {
       const int c = input.get();
       if (c == EOF) {
         // The runner stops here; a test may add more events and run again.
@@ -99,9 +121,16 @@ void Session::run() {
         return;
       }
       waiting_ = false;
-      in_.confirm = c == 'c', in_.back = c == 'b', in_.prev = c == 'p', in_.next = c == 'n';
+      in_.confirm = c == 'c' || c == 'C', in_.back = c == 'b', in_.prev = c == 'p', in_.next = c == 'n';
       if ((c == 't' || c == 'T') && input.point(in_.touchX, in_.touchY))
         in_.touchReleased = true, in_.longPress = c == 'T';
+      if (parked) {
+        const bool back = in_.back;
+        in_ = {};
+        if (!back) continue;
+        services_.downloadCancel();
+      }
+      if (c == 'C') host_.markHeld();
       if (c == '^') swipe_ = FreeInkHost::SwipeUp;
       if (c == 'v') swipe_ = FreeInkHost::SwipeDown;
       if (c == '<') swipe_ = FreeInkHost::SwipeLeft;
@@ -130,6 +159,7 @@ void Session::run() {
     }
     if (state == State::Exited && config_.detail) emit("[exit " + std::to_string(host_.exitCode()) + "]");
     if (state == State::Exited || state == State::Faulted) {
+      if (state == State::Exited && host_.panicMessage()[0]) error_ = std::string("app panicked: ") + host_.panicMessage();
       if (state == State::Faulted) {
         char fault[64];
         snprintf(fault, sizeof fault, "FAULT at 0x%08x (pc 0x%08x)", host_.vm().fault_addr, host_.vm().pc);

@@ -1,6 +1,6 @@
 // Where the desktop runner's events come from: stdin as a person types them,
 // or text another program appends (dsn's runtime). One format either way: c b p n for the
-// keys, ^ v < > for swipes, t<x>,<y>; and T<x>,<y>; for a tap and a long press,
+// keys, C for Confirm held, ^ v < > for swipes, t<x>,<y>; and T<x>,<y>; for a tap and a long press,
 // and a line of text for a text prompt.
 #pragma once
 #include <cctype>

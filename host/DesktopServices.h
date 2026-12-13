@@ -3,9 +3,11 @@
 // by offline fixtures; text input by stdin. Nothing here is firmware — it exists
 // so apps and the binding are testable on a workstation.
 #pragma once
+#include <cstdint>
 #include <ctime>
 #include <functional>
 #include <string>
+#include <vector>
 
 #include "DessenServices.h"
 #include "Input.h"
@@ -38,7 +40,13 @@ class DesktopServices : public Services {
   int fsList(const char* path, char* out, uint32_t cap) override;
   int fsDelete(const char* path) override;
   int fsAppDir(char* out, uint32_t cap) override;
+  int fsMakeDir(const char* path) override;
   int keystore(const char* path, const uint8_t* key, uint32_t n, uint32_t expires) override;
+  // image_draw's picture, decoded as the firmware does (host/Image.h), so a
+  // screen test shows a cover as a device would; kept for the next call with
+  // the same path, box and file (device, inode, size, modification time).
+  int imagePixels(const char* path, uint32_t maxW, uint32_t maxH, const uint8_t*& pixels) override;
+  int pictureDecodes = 0; // how often imagePixels decoded, for tests
   // launcher/home
   int recents(char* out, uint32_t cap) override;
   int recentShelf(uint32_t first, uint32_t count, char* out, uint32_t cap) override;
@@ -73,10 +81,27 @@ class DesktopServices : public Services {
   int haptic(int ms, int intensity) override;
   int accel(uint8_t* out) override;
   int wifiConnectStart() override;
-  // async — desktop completes them synchronously, so poll() is never reached
+  // async — desktop completes them synchronously, but for a download
+  // Network fixtures, read from `netRoot`: <host><path> is the body and
+  // <...>.status its status (200 without; fetch_to_sd reads the body
+  // only). A download (http_request_to_sd, download_start) also reads
+  // <...>.headers, the response headers ("Name: value" lines), and
+  // <...>.require, the request headers it needs, by name and exact value:
+  // without one, the answer is a 401. Its body comes in poll()'s steps:
+  // the head, then a quarter at each (downloadMoved reports after each), and
+  // <...>.stall, a byte count, stops it there for good, as a server gone
+  // silent, until it is cancelled. A `Transfer-Encoding: chunked` in .headers
+  // gives no size (total 0).
   int netStart(const char* head, const uint8_t* body, uint32_t bn, uint8_t* resp, uint32_t cap) override;
   int fetchStart(const char* url, const char* dest) override;
-  int textInputStart(const char* prompt, char* out, uint32_t cap) override;
+  int downloadStart(const Download& download, ResponseHead& response) override;
+  int poll() override;
+  bool downloadMoved(uint32_t& received, uint32_t& total) override;
+  void downloadCancel() override;
+  // The download in flight has stopped at its .stall: it moves no more until
+  // it is cancelled, so the runner reads its input.
+  bool downloadStalled() const;
+  int textInputStart(const char* prompt, const char* initial, uint32_t initialLen, char* out, uint32_t cap) override;
   int keygenStart(uint32_t bits, uint8_t* pub, uint32_t pubCap, uint8_t* priv, uint32_t privCap) override;
 
   // Recorded board state, for assertions.
@@ -104,7 +129,23 @@ class DesktopServices : public Services {
 
  private:
   time_t desktopNow() const;
+  int imageLoad(const char* path, uint32_t maxW, uint32_t maxH, uint8_t* out, uint32_t cap); // into `out`
+  // imagePixels' last picture: its rows, what it was made from, its size.
+  std::vector<uint8_t> picture_;
+  std::string pictureKey_;
+  int pictureSize_ = 0;
   std::string fsRoot_, appDir_, netRoot_;
+  // The download in flight: its whole body, where it stops, whether its size
+  // is said, where it is saved; poll()'s steps so far, the bytes come and
+  // the bytes downloadMoved last reported.
+  struct Transfer {
+    std::vector<uint8_t> body;
+    size_t stall = 0;
+    bool sized = true, active = false, cancelled = false;
+    std::string dest;
+    size_t steps = 0, received = 0, reported = SIZE_MAX;
+  };
+  Transfer transfer_;
 };
 
 }  // namespace dessen
