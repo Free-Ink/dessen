@@ -7,6 +7,6 @@
   "build": {
     "srcDir": ".",
     "includeDir": ".",
-    "srcFilter": ["+<vm/dessen_vm.c>", "+<freeink/DessenFreeInk.cpp>"]
+    "srcFilter": ["+<vm/dessen_vm.c>", "+<freeink/DessenFreeInk.cpp>", "+<freeink/DessenDownload.cpp>"]
   }
 }
