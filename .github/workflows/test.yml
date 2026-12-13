@@ -1,5 +1,6 @@
-# `make test` on every pull request and every push to master: the VM, the
-# binding, the runner, and the C and Rust apps.
+# `make test` on every pull request and every push to master: the VM (with and
+# without compressed instructions), the binding, the runner, and the C and Rust
+# apps, built once as rv32imc (the default) and once as rv32im.
 # The xpui apps and their screen tests are in the dessen-apps repository.
 name: test
 
@@ -41,7 +42,8 @@ jobs:
           path: freeink-sdk
 
       # The desktop runner needs OpenSSL (desktop crypto) and zlib (PNGs). Any
-      # RV32 GCC builds the C apps; Ubuntu's riscv64 one targets rv32im too.
+      # RV32 GCC builds the C apps; Ubuntu's riscv64 one targets rv32imc and
+      # rv32im too.
       - name: Install the C toolchains
         run: |
           sudo apt-get update -q
@@ -49,11 +51,12 @@ jobs:
             gcc-riscv64-unknown-elf libssl-dev zlib1g-dev
 
       # The Rust apps and the Rust SDK, as the default toolchain, because the
-      # Makefile checks the default toolchain for the riscv32im target; rustfmt
-      # and clippy for `make lint`.
+      # Makefile checks the default toolchain for the riscv32imc and riscv32im
+      # targets; rustfmt and clippy for `make lint`.
       - name: Install Rust
         run: |
-          rustup toolchain install 1.100.1 --profile minimal --target riscv32im-unknown-none-elf \
+          rustup toolchain install 1.100.1 --profile minimal \
+            --target riscv32imc-unknown-none-elf,riscv32im-unknown-none-elf \
             --component rustfmt,clippy
           rustup default 1.100.1
 
