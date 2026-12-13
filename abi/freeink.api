@@ -29,7 +29,13 @@
 2  refresh()                  : self.refresh_ = true; return kYield;
 3  screen() -> u32            : result = static_cast<uint32_t>(screen.width) << 16 | static_cast<uint16_t>(screen.height);
 4  random() -> u32            : result = self.nextRandom();
-5  device(out info) -> u32    : result = writeDeviceInfo(self.device_, screen, self.services() ? self.services()->buttonHintsHeight() : 0, info, info_len);
+5  device(out info) -> u32    : result = writeDeviceInfo(self.device_, screen, self.services() ? self.services()->buttonHintsHeight() : 0, self.psram_, info, info_len);
+# panic: ends the app, as exit(DSN_EXIT_PANIC) does, and leaves the host why,
+# in the app's own words ("<message> at <file>:<line>:<column>" from the Rust
+# SDK). The host keeps its first DSN_PANIC_TEXT_MAX bytes, printable, and
+# shows them (the runner on stderr, the firmware in its log). Text out of the
+# app's memory: -1, and the app runs on (so exit after it).
+6  panic(buf text) -> i32 : return self.panicked(text, text_len);
 
 # --- freeink::ui::DrawTarget (16-31) ---
 16 clear()                    : target.fill(self.device_.screen(), Paint::solid(Color::White));
@@ -55,6 +61,15 @@
 # does nothing); the desktop runner checks it and records it in the trace, and
 # refuses a malformed one (DSN_ERR_INVALID). The rect is cut like a draw's.
 28 describe(i16 x, i16 y, i16 w, i16 h, buf report) -> i32 : result = self.services() ? self.services()->describe(clip(x, y, w, h, screen), report, report_len) : 0;
+# image_draw: the JPEG or PNG at `path` (up to 2048 x 3072), decoded in the
+# host's memory, fitted to max_w x max_h keeping its shape (up or down) and
+# dithered to 1 bit, drawn at x, y (DSN_IMAGE_CENTER: centred in
+# the box): its white pixels painted white, its ink black (DSN_IMAGE_TRANSPARENT:
+# only the ink, as dsn_bitmap draws DSN_BITMAP_BW pixels), cut to the safe
+# area and the app's clip. The pixels stay in the host's memory, never the
+# app's. Returns w << 16 | h, 0 when no part of the box shows (nothing
+# decoded), or DSN_ERR_IO, DSN_ERR_FORMAT, DSN_ERR_NO_MEMORY, DSN_ERR_INVALID.
+29 image_draw(buf path, i16 x, i16 y, u16 max_w, u16 max_h, u8 flags) -> i32 : result = svcImageDraw(self, target, screen, path, path_len, x, y, max_w, max_h, flags);
 
 # ==== Capabilities (see docs/proposed-capabilities.md). Each host statement
 # ==== sanitizes app input, then calls a Services method; async calls return a
@@ -70,7 +85,11 @@
 # --- UI (40-47) ---
 # text_input is a capability, not an app-drawn widget: the app asks for text and
 # the firmware runs its own on-screen keyboard (KeyboardEntryActivity).
-40 text_input(str prompt, out text) -> i32 : return self.beginTextInput(prompt, text, text_len);
+40 text_input(str prompt, out text) -> i32 : return self.beginTextInput(prompt, nullptr, 0, text, text_len);
+# The same keyboard, opened on text to edit: the first min(initial_len,
+# text_len) bytes of `initial`. A call of its own, so an app built for 40 runs
+# unchanged.
+41 text_input_with(str prompt, buf initial, out text) -> i32 : return self.beginTextInput(prompt, initial, initial_len, text, text_len);
 
 # --- storage (48-55) ---
 48 fs_list(buf path, out entries) -> i32 : result = svcFs(self, 'l', path, path_len, entries, entries_len, 0, 0);
@@ -81,10 +100,58 @@
 53 keystore(buf path, buf key, u32 expires) -> i32 : result = svcFs(self, 'k', path, path_len, (uint8_t*)key, key_len, 0, expires);
 # Ranged read for files larger than app memory: up to data_len bytes from offset; 0 at end of file.
 54 fs_read_at(buf path, u32 offset, out data) -> i32 : result = svcFs(self, 'R', path, path_len, data, data_len, offset, 0);
+# The app's own folder of `kind` (DSN_FOLDER_CONFIG: /.config/<app>,
+# DSN_FOLDER_CACHE: /.config/<app>/cache), with `sub` under it ("" for the
+# folder itself, else a relative path such as "covers/2026"). Every missing
+# level is made. Writes the path into `path`; returns its length.
+55 fs_folder(i32 kind, buf sub, out path) -> i32 : result = svcFolder(self, kind, sub, sub_len, path, path_len);
 
 # --- network (56-63), async ---
 56 net_request(buf head, buf body, out resp) -> i32 : return self.beginNet(head, head_len, body, body_len, resp, resp_len);
+# fetch_to_sd and http_request_to_sd block until the download ends. The host
+# draws nothing for them: put up your own popup before the call. Back, and
+# whatever leaves the app (Home, sleep), stop them: DSN_ERR_CANCELLED, no file
+# kept. For a bar and a Cancel of your own, use download_start.
 57 fetch_to_sd(buf url, buf dest) -> i32            : return self.beginFetch(url, url_len, dest, dest_len);
+# http_request_to_sd: net_request's request text ("GET <url>\r\nName: value\r\n",
+# GET or POST) with the response body saved at `dest`, as fetch_to_sd saves
+# it: whole or not at all. Bytes written, or DSN_ERR_DENIED (401, 403),
+# DSN_ERR_CANCELLED, DSN_ERR_TOO_BIG, DSN_ERR_IO, DSN_ERR_INVALID.
+58 http_request_to_sd(buf request, buf body, buf dest) -> i32 : return self.beginDownload(request, request_len, body, body_len, dest, dest_len);
+# http_response_head: the status and headers of the last download
+# (http_request_to_sd), "<status>\r\n" then "name: value\r\n"
+# lines, names lowercased, whole lines only (DSN_RESPONSE_HEAD_MAX at most).
+# Kept until the next request. Its length, or DSN_ERR_UNAVAILABLE when no
+# answer came, and after a net_request or a fetch_to_sd (their own calls,
+# which keep no head). On
+# a device, a GET whose answer has no body (a 401 with Content-Length: 0, a
+# 204) gives the status line alone: SecureNet shows a GET's headers only with
+# its first body bytes. DSN_ERR_DENIED comes all the same. DSN_ERR_BUSY while a
+# background download runs; after it, that download's head.
+59 http_response_head(out head) -> i32 : result = self.downloadRunning() ? DSN_ERR_BUSY : self.responseHead().copyTo(head, head_len);
+# A background download: http_request_to_sd's (the same request text, body and
+# dest, the same checks), run while the app runs on. The host never draws for
+# it. Only one runs at a time, and while it runs every other async call
+# (net_request, fetch_to_sd, http_request_to_sd, download_start, wifi_connect,
+# text_input, text_input_with, rsa_keygen) and http_response_head are refused
+# with DSN_ERR_BUSY. exit, panic, a fault and every open_* stop it first.
+#
+# download_start: 0 once the host has it; DSN_ERR_INVALID (a bad request or
+# dest), DSN_ERR_TOO_BIG (a body over 1024 bytes: the host copies it, so the
+# app may reuse its buffer at once), DSN_ERR_UNAVAILABLE (no network), or
+# DSN_ERR_BUSY. Everything the transfer itself says comes from
+# download_status, after a DSN_EV_DOWNLOAD event.
+60 download_start(buf request, buf body, buf dest) -> i32 : return self.beginBackground(request, request_len, body, body_len, dest, dest_len);
+# download_status: {u32 received, u32 total} little-endian into `progress` when
+# it holds 8 bytes (total 0: the server gave no size). DSN_PENDING while it
+# runs; then its end, kept until the next download_start: the bytes saved, or
+# DSN_ERR_DENIED, DSN_ERR_CANCELLED, DSN_ERR_TOO_BIG, DSN_ERR_IO, as
+# http_request_to_sd returns. DSN_ERR_UNAVAILABLE when none was started.
+61 download_status(out progress) -> i32 : result = self.downloadStatus(progress, progress_len);
+# download_cancel: stops the download and parks the app until it has stopped:
+# no file kept, an older one at dest untouched. Returns its end, as
+# download_status does (the bytes saved if it ended before the stop came).
+62 download_cancel() -> i32 : return self.beginDownloadCancel();
 
 # --- crypto (64-79) ---
 64 hash(u8 algo, buf data, out digest) -> i32            : result = svcHash(self, (int)algo, data, data_len, digest, digest_len);
