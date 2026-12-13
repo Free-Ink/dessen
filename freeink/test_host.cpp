@@ -6,8 +6,10 @@
 #include <csignal>
 #include <cstdlib>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <string>
+#include <tuple>
 #include <sys/resource.h>
 #include <unistd.h>
 #include <vector>
@@ -32,21 +34,58 @@ static uint8_t mem2[64 * 1024]; // a second app for the async-path test
 // A network service that always parks (returns kPending) and completes after a
 // fixed number of poll()s, writing a canned response. Exercises the kBusy path
 // without a real network — the app (asynctest) can't tell it was delayed.
+// Its download answers 401, which the binding, not the service, makes
+// DSN_ERR_DENIED.
 struct ParkingNet : dessen::Services {
   int ticks = 3;
   int countdown = 0;
   uint8_t* resp = nullptr;
   uint32_t cap = 0;
   int polls = 0;
+  dessen::ResponseHead* head = nullptr;
+  bool download = false;
   int netStart(const char*, const uint8_t*, uint32_t, uint8_t* r, uint32_t c) override {
     resp = r;
     cap = c;
+    download = false;
     countdown = ticks;
     return dessen::kPending;
   }
+  int downloadStart(const dessen::Download&, dessen::ResponseHead& h) override {
+    head = &h;
+    download = true;
+    starts++;
+    countdown = starts == 4 ? 1000 : ticks;  // the last runs on until the app ends
+    moves = 0;
+    cancelled = false;
+    return dessen::kPending;
+  }
+  // A background download moves 10 bytes of 100 at each poll it is still
+  // running at; a cancel ends it at the next poll.
+  int starts = 0, moves = 0, cancels = 0;
+  bool cancelled = false, moved = false;
+  bool downloadMoved(uint32_t& received, uint32_t& total) override {
+    if (!moved) return false;
+    moved = false;
+    received = 10u * static_cast<uint32_t>(moves), total = 100;
+    return true;
+  }
+  void downloadCancel() override {
+    cancels++;
+    cancelled = true;
+  }
   int poll() override {
     polls++;
-    if (--countdown > 0) return dessen::kPending;
+    if (download && cancelled) return DSN_ERR_CANCELLED;
+    if (--countdown > 0) {
+      moves++, moved = true;
+      return dessen::kPending;
+    }
+    if (download) {
+      head->status(401);
+      head->header("WWW-Authenticate", "Basic realm=\"t\"");
+      return DSN_ERR_IO;
+    }
     static const uint8_t canned[] = {0x00, 0xC8, 0x00, 0x00, 'r', 'e', 'a', 'd', 'y'}; // 200, "ready"
     if (sizeof canned > cap) return DSN_ERR_TOO_BIG;
     memcpy(resp, canned, sizeof canned);
@@ -99,18 +138,34 @@ static void testAsync(const char* appPath) {
   DeviceContext dev;
   dev.width = 400;
   dev.height = 300;
-  InputSnapshot none;
+  InputSnapshot none, back, confirm;
+  back.back = true, confirm.confirm = true;
   int busyTicks = 0;
-  dessen::State st;
-  for (int i = 0; i < 50; i++) {
-    st = host.step(target, dev, none);
-    if (st == dessen::State::Busy) busyTicks++;
-    if (st == dessen::State::Exited || st == dessen::State::Faulted) break;
-  }
+  dessen::State st = dessen::State::Running;
+  // The app checks the rest itself; it ends while its last background
+  // download runs, on Back.
+  const auto run = [&](const InputSnapshot& end) {
+    for (int i = 0; i < 200; i++) {
+      const bool last = net.starts == 4 && st == dessen::State::Waiting;
+      assert(!last || host.downloadRunning());
+      st = host.step(target, dev, last ? end : none);
+      if (st == dessen::State::Busy) busyTicks++;
+      if (st != dessen::State::Running && st != dessen::State::Waiting && st != dessen::State::Busy) break;
+    }
+  };
+  run(back);
   assert(st == dessen::State::Exited);
   assert(host.exitCode() == 0);    // app validated the canned response
   assert(busyTicks >= 2);          // it really parked across ticks
   assert(net.polls >= 3);
+  assert(net.cancels == 2);        // download_cancel, then the exit
+  assert(host.load(mem2, n, sizeof mem2));
+  assert(host.responseHead().status() == 0 && !host.downloadRunning());  // a new app hears nothing of the last one's
+  // Opening a book stops it too.
+  net = ParkingNet();
+  st = dessen::State::Running;
+  run(confirm);
+  assert(st == dessen::State::Launch && host.launch() == dessen::Launch::Reader && net.cancels == 2);
 }
 
 // Round-trips a PKCS#12 through DesktopServices::pkcs12Parse and checks the blob
@@ -162,6 +217,60 @@ static uint32_t readApp(const char* path) {
   const size_t n = fread(mem, 1, sizeof mem, f);
   fclose(f);
   return static_cast<uint32_t>(n);
+}
+
+// image_draw: apps/imagedraw.c on a copy of apps/imagetest, drawn through
+// FreeInk's framebuffer: each picture where the call put it, cut to the
+// screen and the app's clip; the desktop decodes a picture once for the
+// same path, box and file.
+static void testImageDraw(const char* app) {
+  namespace fs = std::filesystem;
+  std::string prefix = (fs::temp_directory_path() / "dessen-imagedraw-XXXXXX").string();
+  assert(mkdtemp(prefix.data()));
+  for (const auto& entry : fs::directory_iterator("apps/imagetest")) fs::copy(entry.path(), prefix);
+  DeviceContext screen;
+  screen.width = 480, screen.height = 800;
+  TraceTarget target;
+  Snapshot picture(480, 800);
+  target.also = &picture.target;
+  dessen::DesktopServices services(prefix);
+  dessen::FreeInkHost host;
+  host.setServices(&services);
+  InputSnapshot none;
+  assert(host.load(mem, readApp(app), sizeof mem));
+  while (host.step(target, screen, none) == dessen::State::Running) {}
+  assert(host.state() == dessen::State::Exited && host.exitCode() == 0);
+  fs::remove_all(prefix);
+  const auto inked = [&](int x, int y) { return !(picture.fb[y * picture.rowBytes + x / 8] & (0x80 >> (x % 8))); };
+  // The 60 x 90 PNG at 10,20: black then white in its top 60 rows.
+  assert(inked(10, 20) && inked(39, 79) && !inked(40, 20) && !inked(69, 79) && !inked(9, 20) && !inked(10, 19));
+  // Centred in 120 x 90 at 100: from 130, with paper either side.
+  assert(!inked(129, 30) && inked(130, 30) && inked(159, 30) && !inked(160, 30));
+  // The JPEG fitted to 20 x 30, centred in 30 x 30 at 240: from 245.
+  assert(!inked(244, 25) && inked(246, 25) && !inked(262, 25));
+  // Across the right edge at 450: its black half fills the last 30 columns.
+  for (int x = 450; x < 480; x++) assert(inked(x, 210) && !inked(x, 199));
+  // Under the clip of rows 400 to 439: drawn at 380, only those rows show.
+  for (int x = 10; x < 70; x++) assert(!inked(x, 399) && inked(x, 400) == (x < 40) && !inked(x, 445));
+  // Over black: the white half painted white, or (transparent) left black.
+  for (int y = 110; y < 170; y++) {
+    assert(inked(310, y) && !inked(345, y) && !inked(359, y) && inked(360, y));
+    assert(inked(390, y) && inked(425, y) && inked(439, y));
+  }
+  // The progressive JPEG, decoded at an eighth and smoothed up as a device
+  // does: only its corners are sure. The JPEG at 120 x 180: black left, white
+  // right, its grey dithered to near half ink.
+  assert(inked(11, 121) && !inked(28, 121));
+  assert(inked(104, 124) && inked(150, 220) && !inked(170, 220) && !inked(215, 124));
+  int grey = 0;
+  for (int y = 242; y < 300; y++)
+    for (int x = 100; x < 220; x++) grey += inked(x, y);
+  assert(grey * 100 / (58 * 120) >= 30 && grey * 100 / (58 * 120) <= 70);
+  // One picture is kept: decoded were note.jpg, interlaced.png, the PNG at
+  // 60 x 90 and 120 x 90, the JPEG, the PNG at 60 x 90 again (at the edge),
+  // the progressive JPEG, the JPEG at 120 x 180 and /swap.img twice; the
+  // clipped one was kept and drawn over black.
+  assert(services.pictureDecodes == 10);
 }
 
 static void testDesktopStorage() {
@@ -445,8 +554,281 @@ static void testManifest() {
   assert(parseRequires(R"({"requires":["stylus"]})", needs) && !meets(needs, true, true, true));
 }
 
+// Keeps what the binding handed downloadStart, fetchStart or textInputStart,
+// and answers with `reply`.
+struct Recorder : dessen::Services {
+  std::string method, url, dest, prompt, initial;
+  uint32_t cap = 0;
+  int inputs = 0;
+  int textInputStart(const char* label, const char* text, uint32_t len, char*, uint32_t room) override {
+    inputs++;
+    prompt = label, initial.assign(text ? text : "", len), cap = room;
+    return reply;
+  }
+  std::vector<std::pair<std::string, std::string>> headers;
+  uint32_t bodyLen = 0;
+  const uint8_t* body = nullptr;
+  int calls = 0, fetches = 0, status = 0, reply = 7;
+  int fetchStart(const char* address, const char* path) override {
+    fetches++;
+    url = address, dest = path;
+    return reply;
+  }
+  int downloadStart(const dessen::Download& download, dessen::ResponseHead& head) override {
+    calls++;
+    method = download.method, url = download.url, dest = download.dest, bodyLen = download.bodyLen;
+    body = download.body;
+    headers.clear();
+    download.eachHeader([&](const char* name, const char* value) { headers.emplace_back(name, value); });
+    if (status) head.status(status);
+    return reply;
+  }
+};
+
+// text_input_with opens the keyboard on the app's text, cut to what the
+// answer can hold; text_input opens it empty.
+static void testTextInput() {
+  Recorder rec;
+  dessen::FreeInkHost host;
+  host.setServices(&rec);
+  uint8_t out[4] = {};
+  const std::string text = "abcdef";
+  host.beginTextInput("Name", reinterpret_cast<const uint8_t*>(text.data()), 6, out, sizeof out);
+  assert(rec.prompt == "Name" && rec.initial == "abcd" && rec.cap == 4 && host.exitCode() == 7);
+  host.beginTextInput("Name", reinterpret_cast<const uint8_t*>(text.data()), 2, out, sizeof out);
+  assert(rec.initial == "ab");
+  host.beginTextInput("Name", nullptr, 0, out, sizeof out);
+  assert(rec.initial.empty() && rec.inputs == 3);
+}
+
+// The binding checks a download's request text by net_request's rules and
+// hands the firmware its parts; fetch_to_sd stays the firmware's fetchStart.
+static void testRequests() {
+  Recorder rec;
+  dessen::FreeInkHost host;
+  host.setServices(&rec);
+  const auto send = [&](const std::string& text, const std::string& body = "", const std::string& dest = "/b") {
+    const auto bytes = [](const std::string& part) { return reinterpret_cast<const uint8_t*>(part.data()); };
+    host.beginDownload(bytes(text), static_cast<uint32_t>(text.size()), bytes(body), static_cast<uint32_t>(body.size()),
+                       bytes(dest), static_cast<uint32_t>(dest.size()));
+    return host.exitCode();  // x[10], the call's result
+  };
+  using Pairs = std::vector<std::pair<std::string, std::string>>;
+  assert(send("POST https://a.test/token\r\nAuthorization: Bearer t\r\nX-Two:\t two\r\nEmpty:\r\n\r\n", "a=1") == 7);
+  assert(rec.method == "POST" && rec.url == "https://a.test/token" && rec.dest == "/b" && rec.bodyLen == 3);
+  assert((rec.headers == Pairs{{"Authorization", "Bearer t"}, {"X-Two", "two"}, {"Empty", ""}}));
+  assert(send("GET https://a.test/x") == 7 && rec.method == "GET" && rec.url == "https://a.test/x");
+  assert(rec.headers.empty());
+  assert(send("GET https://a.test/y\nAccept: */*\n") == 7 && (rec.headers == Pairs{{"Accept", "*/*"}}));
+  assert(send("GET https://a.test/y\nContent: a\nHos: b\n") == 7);  // only the four whole names are refused
+  assert((rec.headers == Pairs{{"Content", "a"}, {"Hos", "b"}}));
+  const int calls = rec.calls;
+  for (const char* bad : {"PUT https://a.test/x", "GET", "GET ", "get https://a.test/x", "GET https://a.test/ x",
+                          "GET https://a.test/\x7f", "GET https://a.test/x\nHost: a.test",
+                          "GET https://a.test/x\nhOsT: a",
+                          "GET https://a.test/x\nConnection: close", "GET https://a.test/x\nContent-Length: 3",
+                          "GET https://a.test/x\nTransfer-Encoding: chunked", "GET https://a.test/x\nNo colon",
+                          "GET https://a.test/x\n: empty name", "GET https://a.test/x\nTwo words: x",
+                          "GET https://a.test/x\nA: bell\x07", "GET https://a.test/x\n\nA: after a blank line"})
+    assert(send(bad) == DSN_ERR_INVALID);
+  assert(send(std::string("GET https://a.test/x\0", 21)) == DSN_ERR_INVALID);
+  assert(send("GET https://a.test/x", "a body") == DSN_ERR_INVALID);  // a GET sends none
+  assert(send("GET https://a.test/x", "", "/../x") == DSN_ERR_INVALID);
+  assert(send("GET https://a.test/" + std::string(1006, 'p')) == DSN_ERR_INVALID);  // 1025 bytes
+  assert(rec.calls == calls);
+  assert(send("GET https://a.test/" + std::string(1005, 'p')) == 7 && rec.calls == calls + 1);  // 1024
+
+
+  // A refusal after a 401 or 403 is the binding's DSN_ERR_DENIED; a Cancel stays one.
+  for (auto [status, reply, want] : {std::tuple{401, DSN_ERR_IO, DSN_ERR_DENIED}, {403, DSN_ERR_IO, DSN_ERR_DENIED},
+                                     {404, DSN_ERR_IO, DSN_ERR_IO}, {401, DSN_ERR_CANCELLED, DSN_ERR_CANCELLED},
+                                     {0, DSN_ERR_IO, DSN_ERR_IO}, {200, 9, 9}}) {
+    rec.status = status, rec.reply = reply;
+    assert(send("GET https://a.test/x") == want);
+  }
+
+  // fetch_to_sd reaches fetchStart with the app's URL and dest, never
+  // downloadStart; its result is the firmware's (a 401 is not made
+  // DSN_ERR_DENIED), and it leaves no head, not even the last download's.
+  rec.status = 401, rec.reply = DSN_ERR_IO;
+  assert(send("GET https://a.test/x") == DSN_ERR_DENIED && host.responseHead().status() == 401);
+  const int downloads = rec.calls;
+  const std::string url = "https://a.test/book";
+  host.beginFetch(reinterpret_cast<const uint8_t*>(url.data()), static_cast<uint32_t>(url.size()),
+                  reinterpret_cast<const uint8_t*>("/book"), 5);
+  assert(host.exitCode() == DSN_ERR_IO && rec.fetches == 1 && rec.url == url && rec.dest == "/book");
+  assert(rec.calls == downloads && host.responseHead().status() == 0);
+  rec.reply = 7;
+  for (uint32_t length : {1024u, 1025u}) {  // fetchStart's URL buffer holds 1024 bytes
+    const std::string longest = "https://a.test/" + std::string(length - 15, 'p');
+    const auto* bytes = reinterpret_cast<const uint8_t*>(longest.data());
+    host.beginFetch(bytes, length, reinterpret_cast<const uint8_t*>("/b"), 2);
+    assert(host.exitCode() == (length == 1024 ? 7 : DSN_ERR_INVALID));
+  }
+  assert(rec.fetches == 2 && rec.calls == downloads);
+}
+
+// download_start: the checks of http_request_to_sd, its body copied (the app
+// runs on and may reuse its buffer), a host that answers at once heard as an
+// end, and download_status and download_cancel with nothing running.
+static void testBackground() {
+  Recorder rec;
+  dessen::FreeInkHost host;
+  host.setServices(&rec);
+  uint8_t progress[8];
+  const auto start = [&](const std::string& text, const std::string& body) {
+    host.beginBackground(reinterpret_cast<const uint8_t*>(text.data()), static_cast<uint32_t>(text.size()),
+                         reinterpret_cast<const uint8_t*>(body.data()), static_cast<uint32_t>(body.size()),
+                         reinterpret_cast<const uint8_t*>("/b"), 2);
+    return host.exitCode();
+  };
+  assert(host.downloadStatus(progress, sizeof progress) == DSN_ERR_UNAVAILABLE);  // none started
+  const std::string body(1024, 'q');
+  assert(start("POST https://a.test/t", body) == 0 && rec.calls == 1 && rec.bodyLen == 1024);
+  assert(rec.body != reinterpret_cast<const uint8_t*>(body.data()) && !memcmp(rec.body, body.data(), 1024));
+  // Answered at once (7 bytes): not running, its end kept, the bytes as received.
+  assert(!host.downloadRunning() && host.downloadStatus(progress, sizeof progress) == 7);
+  assert(progress[0] == 7 && progress[4] == 7);
+  assert(start("POST https://a.test/t", body + "q") == DSN_ERR_TOO_BIG && rec.calls == 1);
+  assert(start("GET https://a.test/t", "a body") == DSN_ERR_INVALID && rec.calls == 1);
+  assert(start("GET https://a.test/t\nHost: x", "") == DSN_ERR_INVALID && rec.calls == 1);
+  rec.status = 403, rec.reply = DSN_ERR_IO;  // a refusal the head explains: DENIED, as for http_request_to_sd
+  assert(start("GET https://a.test/t", "") == 0 && host.downloadStatus(progress, sizeof progress) == DSN_ERR_DENIED);
+  rec.status = 0, rec.reply = DSN_ERR_UNAVAILABLE;  // no network: nothing started, said at once
+  assert(start("GET https://a.test/t", "") == DSN_ERR_UNAVAILABLE);
+  host.beginDownloadCancel();  // none runs: the last end, at once
+  assert(host.exitCode() == DSN_ERR_DENIED);
+}
+
+static std::string headOf(const dessen::ResponseHead& head, uint32_t cap = DSN_RESPONSE_HEAD_MAX) {
+  std::vector<uint8_t> out(cap);
+  const int len = head.copyTo(out.data(), cap);
+  return len < 0 ? std::to_string(len) : std::string(out.begin(), out.begin() + len);
+}
+
+// The head's text is the binding's: one format whatever a firmware's client.
+static void testResponseHead() {
+  dessen::ResponseHead head;
+  assert(headOf(head) == std::to_string(DSN_ERR_UNAVAILABLE));  // nothing asked
+  head.begin();
+  head.header("Early", "x");  // before any answer: nothing to add it to
+  assert(headOf(head) == std::to_string(DSN_ERR_UNAVAILABLE));
+  head.status(99);
+  assert(headOf(head) == std::to_string(DSN_ERR_UNAVAILABLE));
+  head.status(301);
+  head.header("Location", "https://b.test/");
+  head.status(200);  // the redirect's answer is dropped: the last answer is the head
+  head.header("Content-Type", "text/html; charset=utf-8");
+  head.header("Bad Name", "x");
+  head.header("X-Bell", "a\x07");
+  head.header("X:Colon", "x");
+  head.header("", "x");
+  head.header("Set-Cookie", "a=1");
+  head.header("set-cookie", "b=2");
+  const std::string want = "200\r\ncontent-type: text/html; charset=utf-8\r\nset-cookie: a=1\r\nset-cookie: b=2\r\n";
+  assert(headOf(head) == want);
+  assert(headOf(head, 5) == "200\r\n" && headOf(head, 4) == std::to_string(DSN_ERR_TOO_BIG));
+  assert(headOf(head, 45) == "200\r\ncontent-type: text/html; charset=utf-8\r\n");  // whole lines only
+  assert(headOf(head, 44) == "200\r\n");
+  head.status(600);  // not a status: the answer stays
+  assert(headOf(head) == want);
+  head.begin();  // the next request
+  assert(headOf(head) == std::to_string(DSN_ERR_UNAVAILABLE));
+
+  head.status(200);
+  const std::string value(100, 'v');
+  int kept = 0;
+  for (int i = 0; i < 40; i++) head.header(("h" + std::to_string(i)).c_str(), value.c_str());
+  const std::string full = headOf(head);
+  for (size_t at = 0; (at = full.find("\r\n", at)) != std::string::npos; at += 2) kept++;
+  assert(full.size() <= DSN_RESPONSE_HEAD_MAX && full.size() > DSN_RESPONSE_HEAD_MAX - 110);
+  assert(full.compare(full.size() - 2, 2, "\r\n") == 0 && kept == 20);  // the status and 19 headers
+  head.header("x", "y");  // once one is cut, the head ends: no later, shorter line
+  assert(headOf(head) == full);
+}
+
+// The desktop answers from fixtures as a server would: .require's headers or
+// a 401, .headers given back, a download saved only for a 2xx.
+static void testHttpFixtures() {
+  namespace fs = std::filesystem;
+  std::string prefix = (fs::temp_directory_path() / "dessen-http-XXXXXX").string();
+  assert(mkdtemp(prefix.data()));
+  const fs::path base = prefix, storage = base / "storage", fixtures = base / "fixtures";
+  fs::create_directory(storage);
+  fs::create_directories(fixtures / "a.test");
+  const auto file = [&](const char* name, const char* text) {
+    FILE* out = fopen((fixtures / "a.test" / name).c_str(), "wb");
+    assert(out && fputs(text, out) >= 0 && fclose(out) == 0);
+  };
+  file("book", "the book");
+  file("book.require", "Authorization: Bearer right\n");
+  file("book.headers", "WWW-Authenticate: Bearer realm=\"a\"\nContent-Type: application/epub+zip\n");
+  file("gone", "x");
+  file("gone.status", "410");
+  dessen::DesktopServices service(storage.string(), "/app", fixtures.string());
+  dessen::ResponseHead head;
+  uint8_t saved[16];
+  // A download's answer comes in steps: the head, then a quarter of the body
+  // at each poll, each reported by downloadMoved.
+  std::vector<std::pair<uint32_t, uint32_t>> moves;
+  const auto finish = [&](int code) {
+    moves.clear();
+    for (int steps = 0; code == dessen::kPending && steps < 10; steps++) {
+      code = service.poll();
+      uint32_t received = 0, total = 0;
+      if (service.downloadMoved(received, total)) moves.emplace_back(received, total);
+    }
+    return code;
+  };
+  const auto download = [&](const char* headers, const char* dest) {
+    head.begin();
+    return finish(
+        service.downloadStart(dessen::Download{"GET", "https://a.test/book", headers, nullptr, 0, dest}, head));
+  };
+  assert(download("", "/none") == DSN_ERR_IO && !fs::exists(storage / "none"));
+  assert(headOf(head) ==
+         "401\r\nwww-authenticate: Bearer realm=\"a\"\r\ncontent-type: application/epub+zip\r\n");
+  assert(download("authorization\0Bearer wrong\0", "/none") == DSN_ERR_IO && head.status() == 401);
+  assert(download("Authorization\0Bearer right\0", "/book") == 8 && head.status() == 200);
+  assert(service.fsRead("/book", saved, sizeof saved) == 8);
+  using Moves = std::vector<std::pair<uint32_t, uint32_t>>;
+  assert((moves == Moves{{0, 8}, {2, 8}, {4, 8}, {6, 8}}));  // the end is poll()'s
+  // .stall: the answer stops there for good, until it is cancelled; nothing kept.
+  file("book.stall", "5");
+  head.begin();
+  assert(service.downloadStart(dessen::Download{"GET", "https://a.test/book", "Authorization\0Bearer right\0",
+                                                nullptr, 0, "/stalled"}, head) == dessen::kPending);
+  assert(finish(dessen::kPending) == dessen::kPending && service.downloadStalled());
+  assert((moves == Moves{{0, 8}, {2, 8}, {4, 8}, {5, 8}}));
+  service.downloadCancel();
+  assert(!service.downloadStalled() && service.poll() == DSN_ERR_CANCELLED && !fs::exists(storage / "stalled"));
+  fs::remove(fixtures / "a.test" / "book.stall");
+  // A chunked answer says no size.
+  file("book.headers", "Transfer-Encoding: chunked\n");
+  assert(download("Authorization\0Bearer right\0", "/book") == 8 && (moves.front() == std::pair{0u, 0u}));
+  head.begin();
+  assert(service.downloadStart(dessen::Download{"GET", "https://a.test/gone", "", nullptr, 0, "/gone"}, head) ==
+         DSN_ERR_IO);
+  assert(head.status() == 410 && !fs::exists(storage / "gone"));
+  head.begin();  // no fixture: no answer at all, so no head
+  assert(service.downloadStart(dessen::Download{"GET", "https://a.test/absent", "", nullptr, 0, "/absent"}, head) ==
+         DSN_ERR_IO);
+  assert(head.status() == 0 && !fs::exists(storage / "absent"));
+
+  // net_request reads the same fixtures as before: .status only.
+  uint8_t answer[64];
+  const auto get = [&](const char* text) {
+    const int len = service.netStart(text, nullptr, 0, answer, sizeof answer);
+    return len < 0 ? len : answer[0] << 8 | answer[1];
+  };
+  assert(get("GET https://a.test/book\n") == 200);
+  assert(get("GET https://a.test/gone\n") == 410);
+  assert(get("GET https://a.test/absent\n") == DSN_ERR_IO);
+  fs::remove_all(base);
+}
+
 int main(int argc, char** argv) {
-  assert(argc == 9);
+  assert(argc == 10);
   DeviceContext screen;
   screen.width = 480, screen.height = 800;
   TraceTarget target;
@@ -749,7 +1131,16 @@ int main(int argc, char** argv) {
     for (const std::string& op : target.ops)
       if (op.rfind("describe ", 0) == 0) reports.push_back(op);
     assert((reports == std::vector<std::string>{"describe 10,10 50x30 button style=prominent note=a%20b%7Cc%25 | Go",
-                                                "describe 0,400 40x20 rule | ", "describe 10,60 40x20 text | Hi"}));
+                                                "describe 0,400 40x20 rule | ", "describe 10,60 40x20 text | Hi",
+                                                "describe 0,0 10x10 board psram=0 | "}));
+    // dsn_device's has_psram is the host's answer: none until it says so.
+    host.setPsram(true);
+    assert(host.load(mem, readApp(argv[6]), sizeof mem));
+    target.ops.clear();
+    while (host.step(target, screen, none) == dessen::State::Running) {}
+    assert(host.state() == dessen::State::Exited && host.exitCode() == 0);
+    assert(std::find(target.ops.begin(), target.ops.end(), "describe 0,0 10x10 board psram=1 | ") != target.ops.end());
+    host.setPsram(false);
     host.setServices(nullptr);
     testDescribe(described);
   }
@@ -764,6 +1155,47 @@ int main(int argc, char** argv) {
   assert(static_cast<uint32_t>(host.exitCode()) == (DSN_EV_PREV | DSN_EV_SIDEWAYS));
   assert(DSN_EV_TYPE(static_cast<uint32_t>(host.exitCode())) == DSN_EV_PREV);
 
+  // A held Confirm carries DSN_EV_HELD, once: the next Confirm is plain, and
+  // a mark before any other key is dropped with that step.
+  InputSnapshot confirm;
+  confirm.confirm = true;
+  for (const bool held : {true, false}) {
+    assert(host.load(mem, readApp(argv[1]), sizeof mem));
+    while (host.step(target, screen, none) == dessen::State::Running) {}
+    if (held) host.markHeld();
+    assert(host.step(target, screen, confirm) == dessen::State::Exited);
+    const uint32_t ev = static_cast<uint32_t>(host.exitCode());
+    assert(ev == (held ? (DSN_EV_CONFIRM | DSN_EV_HELD) : DSN_EV_CONFIRM));
+    assert(DSN_EV_TYPE(ev) == DSN_EV_CONFIRM);
+  }
+  assert(host.load(mem, readApp(argv[1]), sizeof mem));
+  while (host.step(target, screen, none) == dessen::State::Running) {}
+  host.markHeld();
+  assert(host.step(target, screen, left) == dessen::State::Exited);
+  assert(static_cast<uint32_t>(host.exitCode()) == DSN_EV_PREV);
+
+  // The panic call: the text's first DSN_PANIC_TEXT_MAX bytes, not cut
+  // inside a UTF-8 character, control bytes as spaces; it ends the app with
+  // DSN_EXIT_PANIC, and the next load forgets it.
+  {
+    const auto text = [](const char* bytes) { return reinterpret_cast<const uint8_t*>(bytes); };
+    assert(host.load(mem, readApp(argv[1]), sizeof mem));
+    assert(host.panicMessage()[0] == '\0');
+    const char why[] = "bad\nstate\x7f at src/main.rs:12:5";
+    assert(host.panicked(text(why), sizeof why - 1) == 1); // kExit
+    assert(host.exitCode() == DSN_EXIT_PANIC);
+    assert(strcmp(host.panicMessage(), "bad state  at src/main.rs:12:5") == 0);
+    host.panicked(text(""), 0);
+    assert(strcmp(host.panicMessage(), "no message") == 0);
+    // All but one byte of 'x' then "é": the cut would split it, so it drops.
+    std::string message(DSN_PANIC_TEXT_MAX - 1, 'x');
+    message += "\xC3\xA9 and more";
+    host.panicked(text(message.data()), static_cast<uint32_t>(message.size()));
+    assert(host.panicMessage() == std::string(DSN_PANIC_TEXT_MAX - 1, 'x'));
+    assert(host.load(mem, readApp(argv[1]), sizeof mem));
+    assert(host.panicMessage()[0] == '\0');
+  }
+
   // A truncated or garbage image is rejected.
   mem[0] ^= 0xff;
   assert(!host.load(mem, 16, sizeof mem));
@@ -771,7 +1203,13 @@ int main(int argc, char** argv) {
   testAsync(argv[7]); // kBusy parking/poll path
   testPkcs12();       // PKCS#12 parse + blob layout
   testDesktopStorage();
+  testRequests();
+  testBackground();
+  testTextInput();
+  testResponseHead();
+  testHttpFixtures();
   testHome(argv[8]);
+  testImageDraw(argv[9]);
   testShelfFile();
   testFakeCovers();
   testManifest();

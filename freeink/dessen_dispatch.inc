@@ -37,7 +37,17 @@ case 5: { // device
   const uint32_t info_addr = a[0]; (void)info_addr;
   if (!info) { a[0] = static_cast<uint32_t>(-1); break; }
   uint32_t result = 0;
-  result = writeDeviceInfo(self.device_, screen, self.services() ? self.services()->buttonHintsHeight() : 0, info, info_len);
+  result = writeDeviceInfo(self.device_, screen, self.services() ? self.services()->buttonHintsHeight() : 0, self.psram_, info, info_len);
+  a[0] = result;
+  break;
+}
+case 6: { // panic
+  const uint32_t text_len = a[1];
+  const uint8_t* text = static_cast<const uint8_t*>(dvm_ptr(vm, a[0], text_len));
+  (void)text_len;
+  if (!text) { a[0] = static_cast<uint32_t>(-1); break; }
+  uint32_t result = 0;
+  return self.panicked(text, text_len);
   a[0] = result;
   break;
 }
@@ -199,6 +209,21 @@ case 28: { // describe
   a[0] = result;
   break;
 }
+case 29: { // image_draw
+  const uint32_t path_len = a[1];
+  const uint8_t* path = static_cast<const uint8_t*>(dvm_ptr(vm, a[0], path_len));
+  (void)path_len;
+  if (!path) { a[0] = static_cast<uint32_t>(-1); break; }
+  const int32_t x = static_cast<int16_t>(a[2] >> 0); (void)x;
+  const int32_t y = static_cast<int16_t>(a[2] >> 16); (void)y;
+  const uint32_t max_w = static_cast<uint16_t>(a[3] >> 0); (void)max_w;
+  const uint32_t max_h = static_cast<uint16_t>(a[3] >> 16); (void)max_h;
+  const uint32_t flags = static_cast<uint8_t>(a[4] >> 0); (void)flags;
+  uint32_t result = 0;
+  result = svcImageDraw(self, target, screen, path, path_len, x, y, max_w, max_h, flags);
+  a[0] = result;
+  break;
+}
 case 32: { // time
   uint32_t result = 0;
   result = self.services() ? self.services()->timeNow() : 0;
@@ -259,7 +284,25 @@ case 40: { // text_input
   const uint32_t text_addr = a[2]; (void)text_addr;
   if (!text) { a[0] = static_cast<uint32_t>(-1); break; }
   uint32_t result = 0;
-  return self.beginTextInput(prompt, text, text_len);
+  return self.beginTextInput(prompt, nullptr, 0, text, text_len);
+  a[0] = result;
+  break;
+}
+case 41: { // text_input_with
+  char prompt_buf[kStrMax + 1];
+  const char* prompt = guestStr(vm, a[0], a[1], prompt_buf);
+  if (!prompt) { a[0] = static_cast<uint32_t>(-1); break; }
+  const uint32_t initial_len = a[3];
+  const uint8_t* initial = static_cast<const uint8_t*>(dvm_ptr(vm, a[2], initial_len));
+  (void)initial_len;
+  if (!initial) { a[0] = static_cast<uint32_t>(-1); break; }
+  const uint32_t text_len = a[5];
+  uint8_t* text = static_cast<uint8_t*>(dvm_ptr(vm, a[4], text_len));
+  (void)text_len;
+  const uint32_t text_addr = a[4]; (void)text_addr;
+  if (!text) { a[0] = static_cast<uint32_t>(-1); break; }
+  uint32_t result = 0;
+  return self.beginTextInput(prompt, initial, initial_len, text, text_len);
   a[0] = result;
   break;
 }
@@ -359,6 +402,22 @@ case 54: { // fs_read_at
   a[0] = result;
   break;
 }
+case 55: { // fs_folder
+  const int32_t kind = static_cast<int32_t>(a[0]); (void)kind;
+  const uint32_t sub_len = a[2];
+  const uint8_t* sub = static_cast<const uint8_t*>(dvm_ptr(vm, a[1], sub_len));
+  (void)sub_len;
+  if (!sub) { a[0] = static_cast<uint32_t>(-1); break; }
+  const uint32_t path_len = a[4];
+  uint8_t* path = static_cast<uint8_t*>(dvm_ptr(vm, a[3], path_len));
+  (void)path_len;
+  const uint32_t path_addr = a[3]; (void)path_addr;
+  if (!path) { a[0] = static_cast<uint32_t>(-1); break; }
+  uint32_t result = 0;
+  result = svcFolder(self, kind, sub, sub_len, path, path_len);
+  a[0] = result;
+  break;
+}
 case 56: { // net_request
   const uint32_t head_len = a[1];
   const uint8_t* head = static_cast<const uint8_t*>(dvm_ptr(vm, a[0], head_len));
@@ -389,6 +448,70 @@ case 57: { // fetch_to_sd
   if (!dest) { a[0] = static_cast<uint32_t>(-1); break; }
   uint32_t result = 0;
   return self.beginFetch(url, url_len, dest, dest_len);
+  a[0] = result;
+  break;
+}
+case 58: { // http_request_to_sd
+  const uint32_t request_len = a[1];
+  const uint8_t* request = static_cast<const uint8_t*>(dvm_ptr(vm, a[0], request_len));
+  (void)request_len;
+  if (!request) { a[0] = static_cast<uint32_t>(-1); break; }
+  const uint32_t body_len = a[3];
+  const uint8_t* body = static_cast<const uint8_t*>(dvm_ptr(vm, a[2], body_len));
+  (void)body_len;
+  if (!body) { a[0] = static_cast<uint32_t>(-1); break; }
+  const uint32_t dest_len = a[5];
+  const uint8_t* dest = static_cast<const uint8_t*>(dvm_ptr(vm, a[4], dest_len));
+  (void)dest_len;
+  if (!dest) { a[0] = static_cast<uint32_t>(-1); break; }
+  uint32_t result = 0;
+  return self.beginDownload(request, request_len, body, body_len, dest, dest_len);
+  a[0] = result;
+  break;
+}
+case 59: { // http_response_head
+  const uint32_t head_len = a[1];
+  uint8_t* head = static_cast<uint8_t*>(dvm_ptr(vm, a[0], head_len));
+  (void)head_len;
+  const uint32_t head_addr = a[0]; (void)head_addr;
+  if (!head) { a[0] = static_cast<uint32_t>(-1); break; }
+  uint32_t result = 0;
+  result = self.downloadRunning() ? DSN_ERR_BUSY : self.responseHead().copyTo(head, head_len);
+  a[0] = result;
+  break;
+}
+case 60: { // download_start
+  const uint32_t request_len = a[1];
+  const uint8_t* request = static_cast<const uint8_t*>(dvm_ptr(vm, a[0], request_len));
+  (void)request_len;
+  if (!request) { a[0] = static_cast<uint32_t>(-1); break; }
+  const uint32_t body_len = a[3];
+  const uint8_t* body = static_cast<const uint8_t*>(dvm_ptr(vm, a[2], body_len));
+  (void)body_len;
+  if (!body) { a[0] = static_cast<uint32_t>(-1); break; }
+  const uint32_t dest_len = a[5];
+  const uint8_t* dest = static_cast<const uint8_t*>(dvm_ptr(vm, a[4], dest_len));
+  (void)dest_len;
+  if (!dest) { a[0] = static_cast<uint32_t>(-1); break; }
+  uint32_t result = 0;
+  return self.beginBackground(request, request_len, body, body_len, dest, dest_len);
+  a[0] = result;
+  break;
+}
+case 61: { // download_status
+  const uint32_t progress_len = a[1];
+  uint8_t* progress = static_cast<uint8_t*>(dvm_ptr(vm, a[0], progress_len));
+  (void)progress_len;
+  const uint32_t progress_addr = a[0]; (void)progress_addr;
+  if (!progress) { a[0] = static_cast<uint32_t>(-1); break; }
+  uint32_t result = 0;
+  result = self.downloadStatus(progress, progress_len);
+  a[0] = result;
+  break;
+}
+case 62: { // download_cancel
+  uint32_t result = 0;
+  return self.beginDownloadCancel();
   a[0] = result;
   break;
 }

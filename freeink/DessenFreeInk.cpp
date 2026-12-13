@@ -4,6 +4,9 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <new>
+
+#include <strings.h>
 
 #include "../sdk/dessen_abi.h"
 #include "DessenServices.h"
@@ -30,8 +33,8 @@ View viewOf(const DeviceContext& device) {
   return View{safe.width, safe.height, safe.x, safe.y};
 }
 
-uint32_t eventOf(const InputSnapshot& in, View view, FreeInkHost::Swipe swipe, bool sideways) {
-  if (in.confirm) return DSN_EV_CONFIRM;
+uint32_t eventOf(const InputSnapshot& in, View view, FreeInkHost::Swipe swipe, bool sideways, bool held) {
+  if (in.confirm) return DSN_EV_CONFIRM | (held ? DSN_EV_HELD : 0);
   if (in.back) return DSN_EV_BACK;
   switch (swipe) {
     case FreeInkHost::SwipeUp: return DSN_EV_SWIPE_UP;
@@ -85,12 +88,13 @@ Point pin(int32_t x, int32_t y, View view) {
                static_cast<int16_t>((y < 0 ? 0 : y >= view.height ? view.height - 1 : y) + view.originY)};
 }
 
-static_assert(offsetof(dsn_device_info, hint_height) == 22 && sizeof(dsn_device_info) == 24,
+static_assert(offsetof(dsn_device_info, has_psram) == 21 && offsetof(dsn_device_info, hint_height) == 22 &&
+                  sizeof(dsn_device_info) == 24,
               "dsn_device_info is read by offset in other languages");
 
 // `hints` is the host's band along the bottom of the panel; the app is told
 // how much of it falls inside its drawable area.
-uint32_t writeDeviceInfo(const DeviceContext& device, View view, int hints, uint8_t* out, uint32_t len) {
+uint32_t writeDeviceInfo(const DeviceContext& device, View view, int hints, bool psram, uint8_t* out, uint32_t len) {
   dsn_device_info info{};
   info.width = static_cast<uint16_t>(view.width);
   info.height = static_cast<uint16_t>(view.height);
@@ -104,6 +108,7 @@ uint32_t writeDeviceInfo(const DeviceContext& device, View view, int hints, uint
   info.has_touch = device.hasTouch;
   info.has_buttons = device.hasButtons;
   info.orientation = static_cast<uint8_t>(device.orientation);
+  info.has_psram = psram;
   if (hints > 0) {
     const int32_t inside = view.originY + view.height - (device.height - hints);
     info.hint_height = static_cast<uint16_t>(inside < 0 ? 0 : inside > view.height ? view.height : inside);
@@ -537,6 +542,82 @@ int svcFs(FreeInkHost& self, char mode, const uint8_t* path, uint32_t pathLen, u
   }
 }
 
+// fs_folder: /.config/<app>[/cache][/<sub>], every missing level made. <app>
+// is the name of the folder the app was installed in (fs_app_dir's last
+// part); `sub` is relative and follows the storage path rules.
+int svcFolder(FreeInkHost& self, int32_t kind, const uint8_t* sub, uint32_t subLen, uint8_t* out, uint32_t outLen) {
+  Services* s = svc(self);
+  if (!s) return DSN_ERR_UNAVAILABLE;
+  if (kind != DSN_FOLDER_CONFIG && kind != DSN_FOLDER_CACHE) return DSN_ERR_INVALID;
+  if (subLen > 0 && sub[subLen - 1] == '/') subLen--;  // "covers/" is "covers"
+  char app[kPathMax + 1];
+  const int appLen = s->fsAppDir(app, sizeof app);
+  if (appLen < 0) return appLen;
+  const char* name = app;
+  for (int i = 0; i < appLen; i++)
+    if (app[i] == '/') name = app + i + 1;
+  const uint32_t nameLen = static_cast<uint32_t>(app + appLen - name);
+  if (nameLen == 0) return DSN_ERR_UNAVAILABLE;
+  static constexpr char kRoot[] = "/.config/";
+  static constexpr char kCache[] = "/cache";
+  uint8_t raw[kPathMax + 1];
+  uint32_t len = 0;
+  auto add = [&](const void* bytes, uint32_t n) {
+    if (len + n > kPathMax) return false;
+    memcpy(raw + len, bytes, n);
+    len += n;
+    return true;
+  };
+  bool fits = add(kRoot, sizeof kRoot - 1) && add(name, nameLen);
+  if (kind == DSN_FOLDER_CACHE) fits = fits && add(kCache, sizeof kCache - 1);
+  if (subLen > 0) fits = fits && add("/", 1) && add(sub, subLen);
+  char path[kPathMax + 1];
+  if (!fits || !guestPath(raw, len, path)) return DSN_ERR_INVALID;
+  if (len + 1 > outLen) return DSN_ERR_TOO_BIG;
+  // Each level from /.config down; a level is made only when missing.
+  for (uint32_t end = sizeof kRoot - 2; end <= len; end++) {
+    if (end != len && path[end] != '/') continue;
+    path[end] = '\0';
+    const int made = s->fsMakeDir(path);
+    if (end != len) path[end] = '/';
+    if (made < 0) return made;
+  }
+  memcpy(out, path, len + 1);
+  return static_cast<int>(len);
+}
+
+// image_draw: the host decodes the picture in its own memory, so a picture
+// never costs the app's 64 KB. Decodes nothing
+// for a box that does not show; the picture the host gives is checked against
+// the box, then drawn as a dsn_bitmap is, over white unless
+// DSN_IMAGE_TRANSPARENT.
+int svcImageDraw(FreeInkHost& self, DrawTarget& target, View screen, const uint8_t* path, uint32_t pathLen,
+                 int32_t x, int32_t y, uint32_t maxW, uint32_t maxH, uint32_t flags) {
+  Services* s = svc(self);
+  if (!s) return DSN_ERR_UNAVAILABLE;
+  char pbuf[kPathMax + 1];
+  if (!guestPath(path, pathLen, pbuf) || maxW == 0 || maxH == 0 || maxW > DSN_IMAGE_BOX_MAX ||
+      maxH > DSN_IMAGE_BOX_MAX || (flags & ~uint32_t{DSN_IMAGE_CENTER | DSN_IMAGE_TRANSPARENT}))
+    return DSN_ERR_INVALID;
+  if (intersect(clip(x, y, static_cast<int32_t>(maxW), static_cast<int32_t>(maxH), screen), target.clipRect()).empty())
+    return 0;
+  const uint8_t* pixels = nullptr;
+  const int result = s->imagePixels(pbuf, maxW, maxH, pixels);
+  if (result <= 0) return result;
+  const uint32_t w = static_cast<uint32_t>(result) >> 16, h = static_cast<uint32_t>(result) & 0xffff;
+  if (!pixels || w == 0 || h == 0 || w > maxW || h > maxH) return DSN_ERR_IO;
+  if (flags & DSN_IMAGE_CENTER) x += static_cast<int32_t>((maxW - w) / 2), y += static_cast<int32_t>((maxH - h) / 2);
+  const int32_t sw = static_cast<int32_t>(w), sh = static_cast<int32_t>(h);
+  if (!(flags & DSN_IMAGE_TRANSPARENT)) fillArea(target, screen, sw, sh, clip(x, y, sw, sh, screen), DSN_WHITE);
+  // drawBitmap refuses a picture that does not show (fine: the box did) and
+  // one past the panel's 16-bit coordinates (the app's to fix).
+  if (drawBitmap(target, screen, x, y, sw, sh, pixels, (w + 7) / 8 * h, w, h, DSN_BITMAP_BW, DSN_BITMAP_CENTER,
+                 DSN_BLACK, 0) != 0 &&
+      !clip(x, y, sw, sh, screen).empty())
+    return DSN_ERR_INVALID;
+  return result;
+}
+
 int svcHash(FreeInkHost& self, int algo, const uint8_t* data, uint32_t n, uint8_t* out, uint32_t cap) {
   if (algo != DSN_HASH_SHA1 && algo != DSN_HASH_SHA256) return DSN_ERR_INVALID;
   return svc(self) ? svc(self)->hash(algo, data, n, out, cap) : DSN_ERR_UNAVAILABLE;
@@ -609,7 +690,12 @@ uint32_t FreeInkHost::nextRandom() {
 
 bool FreeInkHost::load(uint8_t* mem, uint32_t len, uint32_t memCap) {
   refresh_ = false;
-  clipped_ = clipTouched_ = sideways_ = false;
+  clipped_ = clipTouched_ = sideways_ = held_ = false;
+  downloading_ = background_ = cancelling_ = news_ = false;
+  end_ = DSN_ERR_UNAVAILABLE;
+  received_ = total_ = 0;
+  head_ = ResponseHead();  // a new app hears nothing of the last one's requests
+  panic_[0] = '\0';
   state_ = dvm_load(&vm_, mem, len, memCap) ? State::Running : State::Faulted;
   return state_ == State::Running;
 }
@@ -621,15 +707,23 @@ void FreeInkHost::randomBytesInto(uint8_t* out, uint32_t n) {
 
 State FreeInkHost::step(DrawTarget& target, const DeviceContext& device, const InputSnapshot& input, Swipe swipe,
                         uint32_t budget) {
-  const bool sideways = sideways_; // about this step's input only, whatever the state
-  sideways_ = false;
+  const bool sideways = sideways_, held = held_; // about this step's input only, whatever the state
+  sideways_ = held_ = false;
   if (state_ == State::Exited || state_ == State::Faulted) return state_;
   if (state_ == State::Busy) {
     const int code = services_ ? services_->poll() : DSN_ERR_IO;
     if (code == kPending) return state_; // still working; try again next tick
     vm_.x[10] = static_cast<uint32_t>(code); // result ready: resume the VM below
+    if (downloading_) vm_.x[10] = static_cast<uint32_t>(finished(code));
+    downloading_ = false;
+    if (cancelling_) { // download_cancel's answer: the background download's end
+      ended(code);
+      vm_.x[10] = static_cast<uint32_t>(end_);
+    }
   } else if (state_ == State::Waiting) {
-    const uint32_t ev = eventOf(input, viewOf(device), swipe, sideways);
+    // The reader's input first; with none, the background download's news.
+    uint32_t ev = eventOf(input, viewOf(device), swipe, sideways, held);
+    if (!ev) ev = downloadEvent();
     if (!ev) return state_;
     vm_.x[10] = ev; // wait_event's return value
   }
@@ -639,7 +733,16 @@ State FreeInkHost::step(DrawTarget& target, const DeviceContext& device, const I
   // so nothing the firmware draws in between is clipped by the app.
   outerClip_ = target.clipRect();
   if (clipped_) target.setClipRect(intersect(clip_, outerClip_));
-  const int rc = dvm_run(&vm_, budget, onEcall, this);
+  int rc = dvm_run(&vm_, budget, onEcall, this);
+  // News that came while the app handled input, or at download_start (an
+  // answer at once), is its next event: no host step is owed for it. A few
+  // at most: a host has news about once a second.
+  for (int more = 0; rc == kWait && more < 4; more++) {
+    const uint32_t ev = downloadEvent();
+    if (!ev) break;
+    vm_.x[10] = ev;
+    rc = dvm_run(&vm_, budget, onEcall, this);
+  }
   if (clipped_ || clipTouched_) target.setClipRect(outerClip_);
   clipTouched_ = false;
   target_ = nullptr;
@@ -649,6 +752,9 @@ State FreeInkHost::step(DrawTarget& target, const DeviceContext& device, const I
            : rc == kLaunch ? State::Launch
            : rc < 0        ? State::Faulted
                            : State::Running;
+  // An app that ends takes its download with it.
+  if (background_ && (state_ == State::Exited || state_ == State::Faulted || state_ == State::Launch))
+    services_->downloadCancel();
   return state_;
 }
 
@@ -697,6 +803,21 @@ int FreeInkHost::setClip(int32_t x, int32_t y, int32_t w, int32_t h) {
   return 0;
 }
 
+// The panic call: a crashed app on a device would be only "exit 112"; this
+// keeps why (the Rust SDK's panic handler says it), for the runner and the
+// firmware's log, and ends the app with DSN_EXIT_PANIC. The text is cut to
+// DSN_PANIC_TEXT_MAX bytes, not inside a UTF-8 character, a control byte (or
+// DEL) shown as a space.
+int FreeInkHost::panicked(const uint8_t* text, uint32_t len) {
+  uint32_t keep = len < DSN_PANIC_TEXT_MAX ? len : DSN_PANIC_TEXT_MAX;
+  while (keep > 0 && keep < len && (text[keep] & 0xc0) == 0x80) keep--;
+  if (keep == 0) text = reinterpret_cast<const uint8_t*>("no message"), keep = 10;
+  for (uint32_t i = 0; i < keep; i++) panic_[i] = text[i] < 0x20 || text[i] == 0x7f ? ' ' : static_cast<char>(text[i]);
+  panic_[keep] = '\0';
+  vm_.x[10] = static_cast<uint32_t>(DSN_EXIT_PANIC);
+  return kExit;
+}
+
 int FreeInkHost::requestLaunch(int kind, const uint8_t* path, uint32_t pathLen) {
   launch_ = kind == 1   ? Launch::Reader
             : kind == 2 ? Launch::Settings
@@ -735,8 +856,150 @@ int FreeInkHost::requestLaunchHome(int dest) {
   return kLaunch;
 }
 
+// ---- HTTP: one request text for net_request and the downloads, one head ----
+namespace {
+constexpr uint32_t kRequestMax = 1024;  // the longest request text an app can pass
+
+bool tokenByte(uint8_t byte) {
+  return (byte >= '0' && byte <= '9') || ((byte | 0x20) >= 'a' && (byte | 0x20) <= 'z') ||
+         (byte && strchr("!#$%&'*+-.^_`|~", byte));
+}
+
+// One rule for a header line, the request's (as the firmware's net_request
+// checks it) and the head's: a token name, a colon, then printable bytes or
+// tabs. The name's length, or 0 for a line that is not a header.
+uint32_t fieldName(const char* line, uint32_t len) {
+  uint32_t colon = 0;
+  while (colon < len && tokenByte(static_cast<uint8_t>(line[colon]))) colon++;
+  if (colon == 0 || colon == len || line[colon] != ':') return 0;
+  for (uint32_t at = colon + 1; at < len; at++) {
+    const uint8_t byte = static_cast<uint8_t>(line[at]);
+    if ((byte < ' ' && byte != '\t') || byte == 0x7f) return 0;
+  }
+  return colon;
+}
+
+// The HTTP client frames the request itself; an app's copy would contradict it.
+bool framing(const char* name, uint32_t len) {
+  for (const char* own = "host\0connection\0content-length\0transfer-encoding\0"; *own; own += strlen(own) + 1)
+    if (strlen(own) == len && !strncasecmp(name, own, len)) return true;
+  return false;
+}
+
+// Checks a download's request text by the rules the firmware's net_request
+// applies, so an app gets one answer for one request either way (a NUL byte
+// fails them as any control byte does), and lays it out for
+// Services::downloadStart in the same buffer: the method and URL NUL-ended,
+// then the headers as "name\0value\0" pairs and an empty name.
+// Every pair is no longer than its line, so it is written in place, behind
+// where it was read. `text` holds `len` bytes and two to spare.
+bool parseRequest(char* text, uint32_t len, Download& out) {
+  const char* newline = static_cast<const char*>(memchr(text, '\n', len));
+  uint32_t lineEnd = newline ? static_cast<uint32_t>(newline - text) : len;
+  uint32_t next = newline ? lineEnd + 1 : len;
+  if (lineEnd > 0 && text[lineEnd - 1] == '\r') lineEnd--;
+  const char* space = static_cast<const char*>(memchr(text, ' ', lineEnd));
+  if (!space) return false;
+  const uint32_t methodLen = static_cast<uint32_t>(space - text);
+  if (!(methodLen == 3 && !memcmp(text, "GET", 3)) && !(methodLen == 4 && !memcmp(text, "POST", 4))) return false;
+  if (methodLen + 1 == lineEnd) return false;
+  for (uint32_t at = methodLen + 1; at < lineEnd; at++)
+    if (static_cast<uint8_t>(text[at]) <= ' ' || text[at] == 0x7f) return false;
+  text[methodLen] = text[lineEnd] = '\0';
+  out.method = text;
+  out.url = text + methodLen + 1;
+  char* write = text + lineEnd + 1;
+  out.headers = write;
+  while (next < len) {
+    const char* end = static_cast<const char*>(memchr(text + next, '\n', len - next));
+    const uint32_t stop = end ? static_cast<uint32_t>(end - text) : len;
+    uint32_t last = stop;
+    if (last > next && text[last - 1] == '\r') last--;
+    const uint32_t from = next;
+    next = end ? stop + 1 : len;
+    if (last == from && next >= len) break;  // a blank last line ends the request
+    const uint32_t nameLen = fieldName(text + from, last - from);
+    if (!nameLen || framing(text + from, nameLen)) return false;
+    uint32_t value = from + nameLen + 1;
+    while (value < last && (text[value] == ' ' || text[value] == '\t')) value++;
+    memmove(write, text + from, nameLen);
+    write[nameLen] = '\0';
+    write += nameLen + 1;
+    memmove(write, text + value, last - value);
+    write[last - value] = '\0';
+    write += last - value + 1;
+  }
+  *write = '\0';
+  return true;
+}
+
+// A download's request and dest, as both downloads check them: `out` laid
+// out by parseRequest, `path` the checked dest. The download path sends no
+// body with a GET.
+bool checked(char* text, uint32_t len, uint32_t bodyLen, const uint8_t* dest, uint32_t destLen, char* path,
+             Download& out) {
+  out.dest = path;
+  return parseRequest(text, len, out) && guestPath(dest, destLen, path) && !(bodyLen && out.method[0] == 'G');
+}
+} // namespace
+
+void ResponseHead::begin() {
+  if (!lines_) lines_.reset(new (std::nothrow) char[kLinesMax]);
+  length_ = 0;
+  status_ = 0;
+  full_ = false;
+}
+
+void ResponseHead::status(int code) {
+  if (code < 100 || code > 599) return;  // not an answer: the head stays as it was
+  status_ = code;
+  length_ = 0;
+  full_ = false;
+}
+
+// A header a line of the head can hold (fieldName's rule), its name
+// lowercased here. One that is not is left out; one past the room ends the
+// head, so the head is always the answer's headers in order, cut at the end.
+void ResponseHead::header(const char* name, const char* value) {
+  if (full_ || !lines_) return;
+  const uint32_t nameLen = static_cast<uint32_t>(strlen(name)), valueLen = static_cast<uint32_t>(strlen(value));
+  if (nameLen + valueLen + 4 > kLinesMax - length_) {
+    full_ = true;
+    return;
+  }
+  char* line = lines_.get() + length_;
+  for (uint32_t at = 0; at < nameLen; at++)
+    line[at] = static_cast<char>(name[at] >= 'A' && name[at] <= 'Z' ? name[at] | 0x20 : name[at]);
+  memcpy(line + nameLen, ": ", 2);
+  memcpy(line + nameLen + 2, value, valueLen);
+  const uint32_t checked = fieldName(line, nameLen + 2 + valueLen);
+  if (!checked || checked != nameLen) return;
+  memcpy(line + nameLen + 2 + valueLen, "\r\n", 2);
+  length_ += nameLen + valueLen + 4;
+}
+
+// Whole lines only: a buffer too short for all of them gets as many as fit.
+int ResponseHead::copyTo(uint8_t* out, uint32_t cap) const {
+  if (!status_) return DSN_ERR_UNAVAILABLE;
+  const uint32_t firstLen = 5;  // three digits: status() takes 100 to 599
+  if (cap < firstLen) return DSN_ERR_TOO_BIG;
+  out[0] = static_cast<uint8_t>('0' + status_ / 100);
+  out[1] = static_cast<uint8_t>('0' + status_ / 10 % 10);
+  out[2] = static_cast<uint8_t>('0' + status_ % 10);
+  memcpy(out + 3, "\r\n", 2);
+  uint32_t taken = 0;
+  for (uint32_t at = 0; at < length_ && at < cap - firstLen; at++)
+    if (lines_[at] == '\n') taken = at + 1;
+  if (taken) memcpy(out + firstLen, lines_.get(), taken);
+  return static_cast<int>(firstLen + taken);
+}
+
 int FreeInkHost::beginNet(const uint8_t* head, uint32_t headLen, const uint8_t* body, uint32_t bodyLen, uint8_t* resp,
                           uint32_t respCap) {
+  if (refused()) return 0;
+  // net_request has no head: http_response_head is DSN_ERR_UNAVAILABLE after
+  // it, never an older download's answer taken for this one's.
+  head_ = ResponseHead();
   if (!services_) { vm_.x[10] = u(DSN_ERR_UNAVAILABLE); return 0; }
   char hbuf[1025];
   if (headLen > sizeof hbuf - 1) { vm_.x[10] = u(DSN_ERR_INVALID); return 0; }
@@ -749,6 +1012,10 @@ int FreeInkHost::beginNet(const uint8_t* head, uint32_t headLen, const uint8_t* 
 }
 
 int FreeInkHost::beginFetch(const uint8_t* url, uint32_t urlLen, const uint8_t* dest, uint32_t destLen) {
+  // fetch_to_sd stays the firmware's own fetchStart, which has no head:
+  // http_response_head is DSN_ERR_UNAVAILABLE after it, as after net_request.
+  if (refused()) return 0;
+  head_ = ResponseHead();
   if (!services_) { vm_.x[10] = u(DSN_ERR_UNAVAILABLE); return 0; }
   char ubuf[1025], dbuf[kPathMax + 1];
   if (urlLen > sizeof ubuf - 1) { vm_.x[10] = u(DSN_ERR_INVALID); return 0; }
@@ -761,9 +1028,145 @@ int FreeInkHost::beginFetch(const uint8_t* url, uint32_t urlLen, const uint8_t* 
   return 0;
 }
 
-int FreeInkHost::beginTextInput(const char* prompt, uint8_t* out, uint32_t cap) {
+int FreeInkHost::beginDownload(const uint8_t* request, uint32_t requestLen, const uint8_t* body, uint32_t bodyLen,
+                               const uint8_t* dest, uint32_t destLen) {
+  char text[kRequestMax + 2];
+  if (refused()) return 0;
+  head_.begin();
+  if (requestLen > kRequestMax) { vm_.x[10] = u(DSN_ERR_INVALID); return 0; }
+  memcpy(text, request, requestLen);
+  return startDownload(text, requestLen, body, bodyLen, dest, destLen);
+}
+
+// download_start: http_request_to_sd's checks, then the app runs on. Its body
+// is copied (the app may reuse its buffer at once); the request's strings are
+// downloadStart's to copy, as for http_request_to_sd.
+int FreeInkHost::beginBackground(const uint8_t* request, uint32_t requestLen, const uint8_t* body, uint32_t bodyLen,
+                                 const uint8_t* dest, uint32_t destLen) {
   if (!services_) { vm_.x[10] = u(DSN_ERR_UNAVAILABLE); return 0; }
-  const int code = services_->textInputStart(prompt, reinterpret_cast<char*>(out), cap);
+  if (refused()) return 0;
+  if (bodyLen > kRequestMax) { vm_.x[10] = u(DSN_ERR_TOO_BIG); return 0; }
+  if (bodyLen && !body_) body_.reset(new (std::nothrow) uint8_t[kRequestMax]);
+  if (bodyLen && !body_) { vm_.x[10] = u(DSN_ERR_NO_MEMORY); return 0; }
+  if (bodyLen) memcpy(body_.get(), body, bodyLen);
+  char text[kRequestMax + 2];
+  head_.begin();
+  if (requestLen > kRequestMax) { vm_.x[10] = u(DSN_ERR_INVALID); return 0; }
+  memcpy(text, request, requestLen);
+  char path[kPathMax + 1];
+  Download download{};
+  if (!checked(text, requestLen, bodyLen, dest, destLen, path, download)) { vm_.x[10] = u(DSN_ERR_INVALID); return 0; }
+  download.body = bodyLen ? body_.get() : body;
+  download.bodyLen = bodyLen;
+  received_ = total_ = 0;
+  news_ = false;
+  const int code = services_->downloadStart(download, head_);
+  vm_.x[10] = 0;
+  if (code == kPending) {
+    background_ = true;
+    end_ = DSN_PENDING;
+  } else if (code == DSN_ERR_UNAVAILABLE) {
+    vm_.x[10] = u(code);  // no network here: nothing started
+  } else {
+    ended(code);  // answered at once: the app hears it as it would a transfer's end
+    news_ = true;
+  }
+  return 0;
+}
+
+int FreeInkHost::downloadStatus(uint8_t* progress, uint32_t cap) const {
+  if (cap >= 8) {
+    for (int i = 0; i < 4; i++) {
+      progress[i] = static_cast<uint8_t>(received_ >> 8 * i);
+      progress[4 + i] = static_cast<uint8_t>(total_ >> 8 * i);
+    }
+  }
+  return background_ ? DSN_PENDING : end_;
+}
+
+// download_cancel: parks the app until the transfer has unwound (step()'s
+// Busy branch then answers its end); answers at once when none runs.
+int FreeInkHost::beginDownloadCancel() {
+  news_ = false;  // the app hears the end from this call
+  if (!background_) { vm_.x[10] = u(end_); return 0; }
+  services_->downloadCancel();
+  cancelling_ = true;
+  return kBusy;
+}
+
+// The background download's next event, if any: one owed, its end, or news
+// of its progress.
+uint32_t FreeInkHost::downloadEvent() {
+  if (news_) {
+    news_ = false;
+    return DSN_EV_DOWNLOAD;
+  }
+  if (!background_) return 0;
+  const int code = services_->poll();
+  if (code != kPending) {
+    ended(code);
+    return DSN_EV_DOWNLOAD;
+  }
+  uint32_t received = 0, total = 0;
+  if (!services_->downloadMoved(received, total)) return 0;
+  received_ = received, total_ = total;
+  return DSN_EV_DOWNLOAD;
+}
+
+// The background download ended with `code`: kept for download_status, the
+// bytes saved counted as received.
+void FreeInkHost::ended(int code) {
+  end_ = finished(code);
+  background_ = cancelling_ = false;
+  if (code >= 0) {
+    received_ = static_cast<uint32_t>(code);
+    if (!total_) total_ = received_;
+  }
+}
+
+// Every async call waits for the background download: one at a time.
+bool FreeInkHost::refused() {
+  if (!background_) return false;
+  vm_.x[10] = u(DSN_ERR_BUSY);
+  return true;
+}
+
+// `text` is the request, copied out of the app's memory into a buffer of
+// kRequestMax + 2 bytes (parseRequest's room).
+int FreeInkHost::startDownload(char* text, uint32_t len, const uint8_t* body, uint32_t bodyLen, const uint8_t* dest,
+                               uint32_t destLen) {
+  if (!services_) { vm_.x[10] = u(DSN_ERR_UNAVAILABLE); return 0; }
+  char path[kPathMax + 1];
+  Download download{};
+  if (!checked(text, len, bodyLen, dest, destLen, path, download)) {
+    vm_.x[10] = u(DSN_ERR_INVALID);
+    return 0;
+  }
+  download.body = body;
+  download.bodyLen = bodyLen;
+  const int code = services_->downloadStart(download, head_);
+  downloading_ = code == kPending;
+  if (downloading_) return kBusy;
+  vm_.x[10] = u(finished(code));
+  return 0;
+}
+
+// A refusal a download's answer explains is the binding's to name, not each
+// firmware's: an error after a 401 or 403 is DSN_ERR_DENIED (but a Cancel is
+// the reader's, whatever the server said).
+int FreeInkHost::finished(int code) {
+  const int status = head_.status();
+  return code < 0 && code != DSN_ERR_CANCELLED && (status == 401 || status == 403) ? DSN_ERR_DENIED : code;
+}
+
+int FreeInkHost::beginTextInput(const char* prompt, const uint8_t* initial, uint32_t initialLen, uint8_t* out,
+                                uint32_t cap) {
+  if (!services_) { vm_.x[10] = u(DSN_ERR_UNAVAILABLE); return 0; }
+  if (refused()) return 0;
+  // Clamped here, once: a firmware never offers more text than the answer can hold.
+  if (initialLen > cap) initialLen = cap;
+  const int code = services_->textInputStart(prompt, reinterpret_cast<const char*>(initial), initialLen,
+                                             reinterpret_cast<char*>(out), cap);
   if (code == kPending) return kBusy;
   vm_.x[10] = u(code);
   return 0;
@@ -771,6 +1174,7 @@ int FreeInkHost::beginTextInput(const char* prompt, uint8_t* out, uint32_t cap) 
 
 int FreeInkHost::beginWifi() {
   if (!services_) { vm_.x[10] = u(DSN_ERR_UNAVAILABLE); return 0; }
+  if (refused()) return 0;
   const int code = services_->wifiConnectStart();
   if (code == kPending) return kBusy;
   vm_.x[10] = u(code);
@@ -779,6 +1183,7 @@ int FreeInkHost::beginWifi() {
 
 int FreeInkHost::beginKeygen(uint32_t bits, uint8_t* pub, uint32_t pubCap, uint8_t* priv, uint32_t privCap) {
   if (!services_) { vm_.x[10] = u(DSN_ERR_UNAVAILABLE); return 0; }
+  if (refused()) return 0;
   if (bits != 1024 && bits != 2048) { vm_.x[10] = u(DSN_ERR_INVALID); return 0; }
   const int code = services_->keygenStart(bits, pub, pubCap, priv, privCap);
   if (code == kPending) return kBusy;

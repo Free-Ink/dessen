@@ -6,9 +6,17 @@
 // Nothing here names any protocol, vendor, or format: these are generic
 // primitives. All buffers are host pointers the binding already bounds-checked
 // against guest memory; the VM is parked for the duration of a call, so a
-// buffer handed to an async *Start stays valid until its poll() completes.
+// buffer handed to an async *Start stays valid until its poll() completes. The
+// one exception is a background download (download_start): the app runs on,
+// so the binding hands downloadStart copies of its own, valid until poll()
+// reports the end.
 #pragma once
 #include <stdint.h>
+#include <string.h>
+
+#include <memory>
+
+#include "../sdk/dessen_abi.h"
 
 namespace freeink::ui {
 class DrawTarget;
@@ -20,6 +28,56 @@ namespace dessen {
 // Returned by an async *Start/poll when work is still in flight. Not a valid
 // length (no app buffer is 2 GiB), so it never collides with a real result.
 static constexpr int kPending = 0x7fffffff;
+
+// A download an app asked for (http_request_to_sd), already checked by the
+// binding, so a host forwards it without parsing: the method is GET or POST,
+// the URL has no space or control byte, and each header is a token name with
+// a printable value, never one of the four the HTTP client sets itself.
+// Strings live only until downloadStart returns: copy them. `body` is valid
+// until poll() completes (app memory for http_request_to_sd, the binding's
+// copy for a background download).
+struct Download {
+  const char* method;
+  const char* url;
+  const char* headers;  // "name\0value\0" pairs, ending at an empty name
+  const uint8_t* body;  // empty for a GET
+  uint32_t bodyLen;
+  const char* dest;     // a checked storage path
+
+  template <class Each>  // Each(const char* name, const char* value)
+  void eachHeader(Each&& each) const {
+    for (const char* name = headers; *name;) {
+      const char* value = name + strlen(name) + 1;
+      each(name, value);
+      name = value + strlen(value) + 1;
+    }
+  }
+};
+
+// Where a download's answers go (downloadStart; runDownload in
+// DessenDownload.h hands them itself), as they come: status() at each answer
+// (a redirect's too: each starts over), then header() for each of its
+// headers. The binding keeps the last for http_response_head, in a format it
+// owns, so every firmware gives an app the same text whatever its HTTP
+// client. Not calling status() means no answer.
+class ResponseHead {
+ public:
+  void status(int code);
+  void header(const char* name, const char* value);
+
+  // ---- the binding's side ----
+  void begin();                                // a new request: no answer yet
+  int status() const { return status_; }       // 0 when there was none
+  int copyTo(uint8_t* out, uint32_t cap) const;  // http_response_head
+
+ private:
+  static constexpr uint32_t kLinesMax = DSN_RESPONSE_HEAD_MAX - 5;  // after "599\r\n"
+  // Made at the first request, so an app that never asks pays nothing.
+  std::unique_ptr<char[]> lines_;
+  uint32_t length_ = 0;
+  int status_ = 0;
+  bool full_ = false;
+};
 
 class Services {
  public:
@@ -55,9 +113,21 @@ class Services {
   virtual int fsList(const char*, char*, uint32_t) { return -4; }
   virtual int fsDelete(const char*) { return -4; }
   virtual int fsAppDir(char*, uint32_t) { return -4; }
+  // Makes the folder at `path` if it is missing (its parent exists): 0 when
+  // the folder is there after.
+  virtual int fsMakeDir(const char*) { return -4; }
   // Store an opaque key for a content path (host-specific key store). `expires`
   // is Unix seconds, 0 = none.
   virtual int keystore(const char*, const uint8_t*, uint32_t, uint32_t) { return -4; }
+  // dsn_image_draw: decode the JPEG or PNG at `path`, fit it to maxW x maxH
+  // (1..DSN_IMAGE_BOX_MAX, keeping its shape) and dither it to 1 bit, in the
+  // host's memory, never the app's: sets `pixels` to its rows of (w + 7) / 8
+  // bytes, a set bit ink, and returns w << 16 | h, or DSN_ERR_IO (not there),
+  // DSN_ERR_FORMAT or DSN_ERR_NO_MEMORY (no room for the decoder or pixels).
+  // They stay valid until the next call or the app's end; a host keeps the
+  // last picture to give it again, without decoding, for the same path, box,
+  // file size and modification time.
+  virtual int imagePixels(const char*, uint32_t, uint32_t, const uint8_t*&) { return -4; }
 
   // ---- launcher / home ----  for an app set as the device's home screen
   // Recent books, newline-separated records of "path\ttitle\tauthor\tpercent".
@@ -101,7 +171,33 @@ class Services {
   virtual int keygenStart(uint32_t, uint8_t*, uint32_t, uint8_t*, uint32_t) { return -4; }
   virtual int netStart(const char*, const uint8_t*, uint32_t, uint8_t*, uint32_t) { return -4; }
   virtual int fetchStart(const char*, const char*) { return -4; }
-  virtual int textInputStart(const char*, char*, uint32_t) { return -4; }
+  // http_request_to_sd, beside fetchStart so a firmware's fetch_to_sd stays
+  // as it is: the response body saved at `dest` whole or not at all. Bytes
+  // written, or DSN_ERR_CANCELLED (the reader stopped it), DSN_ERR_TOO_BIG,
+  // DSN_ERR_IO (no answer, or not a 2xx: the binding makes a 401 or 403
+  // DSN_ERR_DENIED from the head). A firmware with SecureNet keeps the
+  // request and calls runDownload (DessenDownload.h) where it runs network
+  // work, rather than download it itself. The host draws nothing for it.
+  //
+  // The same call starts a background download (download_start): the app
+  // then runs on while it runs, FreeInkHost::downloadRunning() is true, and
+  // the host keeps handing the app its input and stepping it. poll() is
+  // asked at each such step and reports the end as for http_request_to_sd.
+  virtual int downloadStart(const Download&, ResponseHead&) { return -4; }
+  // The background download moved: the bytes saved and the whole size (0
+  // unknown). Asked at each step while the app waits on it; true when there
+  // is news since the last true. A host answers true once the size is known,
+  // then about once a second while bytes come (poll() reports the end), and
+  // steps the app when it has news, so DSN_EV_DOWNLOAD reaches it.
+  virtual bool downloadMoved(uint32_t&, uint32_t&) { return false; }
+  // Stop the download in flight (download_cancel, or the app is ending); poll()
+  // then reports DSN_ERR_CANCELLED once the transfer has unwound, with no file
+  // kept, or its end if it ended first. Called from where the app steps, so a
+  // host that runs the transfer elsewhere sets a flag that transfer reads.
+  virtual void downloadCancel() {}
+  // The keyboard opens on `initial` (initialLen bytes, not NUL-terminated,
+  // never more than cap; empty for text_input) and answers into out.
+  virtual int textInputStart(const char*, const char*, uint32_t, char*, uint32_t) { return -4; }
   // Poll the single outstanding async op. Returns kPending or a final code; on a
   // two-output op (keygen) sets the secondary length via the op's own state.
   virtual int poll() { return -4; }
