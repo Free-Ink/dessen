@@ -1,7 +1,8 @@
 //! The dessen app SDK for Rust.
 //!
-//! A dessen app is an RV32IM image run inside the reader's firmware by the
-//! dessen VM. This crate is everything such an app links besides its own code:
+//! A dessen app is an RV32IMC (or RV32IM) image run inside the reader's
+//! firmware by the dessen VM. This crate is everything such an app links
+//! besides its own code:
 //!
 //! - the **calls** (`dsn_clear`, `dsn_text_box`, …), generated from
 //!   `abi/freeink.api` exactly as the C header is;
@@ -32,12 +33,15 @@
 //! }
 //! ```
 //!
-//! and builds with `--target riscv32im-unknown-none-elf` and
+//! and builds with `--target riscv32imc-unknown-none-elf` and
 //! `-C link-arg=-Tdessen.ld` (add `-C link-arg=--defsym=APP_MEM=<bytes>` to ask
 //! for more than the default 64 KB, and `--defsym=APP_STACK=<bytes>` to ask only
 //! for code, data and heap plus that much stack, with `APP_MEM` as the ceiling;
 //! or set the stack in the app with [`stack!`], next to its [`heap!`]).
-//! Never `riscv32imc`: the VM does not decode compressed instructions.
+//! `riscv32imc` is the default, for its smaller code (about a quarter); the
+//! image header then says it uses compressed instructions, which a VM built
+//! without them (`DVM_RVC=0`) refuses at load. `riscv32im-unknown-none-elf`
+//! builds an image every dessen VM runs.
 #![cfg_attr(not(test), no_std)]
 
 #[cfg(target_arch = "riscv32")]

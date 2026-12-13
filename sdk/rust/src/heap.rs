@@ -28,6 +28,22 @@
 use core::alloc::{GlobalAlloc, Layout};
 use core::cell::UnsafeCell;
 use core::ptr::{self, null_mut};
+use core::sync::atomic::{AtomicUsize, Ordering};
+
+/// The bytes the last allocation that failed asked for, or 0 once one has
+/// succeeded since: the panic handler reports it, as `out of memory: 1024
+/// bytes`. An atomic only to be a plain `static`; the app is one thread.
+static FAILED: AtomicUsize = AtomicUsize::new(0);
+
+/// The bytes the last allocation asked for, when it failed (and none has
+/// succeeded since): what the out-of-memory panic that follows it is about.
+#[cfg(all(feature = "rt", target_arch = "riscv32"))]
+pub(crate) fn failed_size() -> Option<usize> {
+    match FAILED.load(Ordering::Relaxed) {
+        0 => None,
+        size => Some(size),
+    }
+}
 
 /// A free block: its size in bytes (a multiple of [`GRAN`]) and the next free
 /// block, at a higher address.
@@ -242,11 +258,13 @@ unsafe impl<const N: usize> GlobalAlloc for Heap<N> {
                     // Safety: `prev` is a live node.
                     unsafe { (*prev).next = after };
                 }
+                FAILED.store(0, Ordering::Relaxed);
                 return start as *mut u8;
             }
             prev = cur;
             cur = next;
         }
+        FAILED.store(layout.size().max(1), Ordering::Relaxed);
         null_mut()
     }
 

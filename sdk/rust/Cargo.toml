@@ -2,15 +2,16 @@
 # and entry point, a panic handler, and an optional heap. No dependencies.
 #
 # Build an app for the VM with:
-#   cargo build --release --target riscv32im-unknown-none-elf
-# then `objcopy -O binary` the ELF into app.bin. Target `riscv32im`, never
-# `riscv32imc`: the VM does not decode compressed instructions.
+#   cargo build --release --target riscv32imc-unknown-none-elf
+# then `objcopy -O binary` the ELF into app.bin. `riscv32imc` (compressed
+# instructions) is the default, for smaller code; `riscv32im` still works, and
+# runs on a VM built without compressed instructions (DVM_RVC=0).
 [package]
 name = "dessen"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-description = "Rust SDK for dessen apps: syscalls, entry point and heap for the dessen RV32IM sandbox"
+description = "Rust SDK for dessen apps: syscalls, entry point and heap for the dessen RV32IM/RV32IMC sandbox"
 links = "dessen"
 build = "build.rs"
 
@@ -27,4 +28,8 @@ path = "src/lib.rs"
 
 [[example]]
 name = "selftest_rs"
+required-features = ["heap"]
+
+[[example]]
+name = "panic_rs"
 required-features = ["heap"]
