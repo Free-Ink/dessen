@@ -1,9 +1,9 @@
-// A dessen app written in Rust — proof the RV32IM runtime is language-agnostic.
+// A dessen app written in Rust — proof the RISC-V runtime is language-agnostic.
 // The ecall wrappers (dsn_clear, dsn_text_box, …) are generated from
 // abi/freeink.api by tools/gen_api.py, same as the C header. This file links
 // against the same sdk/crt0.S + sdk/app.ld as the C apps. no_std, no allocator.
 //
-//   rustc --target riscv32im-unknown-none-elf --crate-type staticlib \
+//   rustc --target riscv32imc-unknown-none-elf --crate-type staticlib \
 //         -C panic=abort -C opt-level=s -o build/libhello_rs.a apps/hello.rs
 //   (then link with gcc: see `make rust`)
 #![no_std]

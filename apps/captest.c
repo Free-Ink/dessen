@@ -42,6 +42,19 @@ int main(void) {
   CHECK(10, dsn_fs_read("/captest.bin", 12, back, sizeof back) == DSN_ERR_IO);
   CHECK(11, dsn_fs_read("/../escape", 10, back, sizeof back) == DSN_ERR_INVALID); // path rules
 
+  // --- the app's own folders, made by the host ---
+  char folder[96];
+  int fl = dsn_fs_folder(DSN_FOLDER_CONFIG, "", 0, folder, sizeof folder);
+  CHECK(41, fl == 12 && eq((const unsigned char*)folder, (const unsigned char*)"/.config/app", 13));
+  fl = dsn_fs_folder(DSN_FOLDER_CACHE, "covers/2026/", 12, folder, sizeof folder);
+  CHECK(42, fl == 30 && eq((const unsigned char*)folder, (const unsigned char*)"/.config/app/cache/covers/2026", 31));
+  CHECK(43, dsn_fs_write("/.config/app/cache/covers/2026/c", 32, payload, 4) == 0);
+  CHECK(44, dsn_fs_delete("/.config/app/cache/covers/2026/c", 32) == 0);
+  CHECK(45, dsn_fs_folder(DSN_FOLDER_CONFIG, "../escape", 9, folder, sizeof folder) == DSN_ERR_INVALID);
+  CHECK(46, dsn_fs_folder(DSN_FOLDER_CONFIG, "/root", 5, folder, sizeof folder) == DSN_ERR_INVALID);
+  CHECK(47, dsn_fs_folder(2, "", 0, folder, sizeof folder) == DSN_ERR_INVALID);
+  CHECK(48, dsn_fs_folder(DSN_FOLDER_CONFIG, "", 0, folder, 12) == DSN_ERR_TOO_BIG);
+
   // --- hash: SHA-256("abc") known answer ---
   static const unsigned char abc_sha256[32] = {
       0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea, 0x41, 0x41, 0x40, 0xde, 0x5d, 0xae, 0x22, 0x23,

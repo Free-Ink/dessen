@@ -1,4 +1,4 @@
-// A dessen app written in Zig — proof the RV32IM runtime is language-agnostic.
+// A dessen app written in Zig — proof the RISC-V runtime is language-agnostic.
 // The ecall wrappers (dsn.clear, dsn.text_box, …) are generated from
 // abi/freeink.api by tools/gen_api.py, same as the C header. This file links
 // against the same sdk/crt0.S + sdk/app.ld as the C apps. Freestanding, no std.

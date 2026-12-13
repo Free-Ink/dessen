@@ -94,6 +94,12 @@ int main(void) {
   CHECK(28, dsn_describe(0, 0, 10, 10, "Not A Word", 10) <= 0);
   CHECK(29, dsn_describe(0, 0, 10, 10, (const void*)0x7ffffff0, 16) <= 0);  // outside the app
   CHECK(30, dsn_describe(10, 60, 40, 20, "text\nHi", 7) == 0);  // words: checkable, never required
+  // The board's PSRAM, as dsn_device says it, for the host's test to check.
+  static const char psram[] = "board\n\npsram=0";
+  char board[sizeof psram];
+  for (unsigned i = 0; i < sizeof psram; i++) board[i] = psram[i];
+  board[sizeof psram - 2] = d.has_psram ? '1' : '0';
+  CHECK(31, dsn_describe(0, 0, 10, 10, board, sizeof board - 1) == 0);
 
   dsn_refresh();
   return 0;
