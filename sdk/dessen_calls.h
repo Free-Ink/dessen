@@ -78,7 +78,7 @@ static inline void dsn_refresh(void) { dsn_call0(DSN_SYS_REFRESH); }
 static inline unsigned dsn_screen(void) { return (unsigned)dsn_call0(DSN_SYS_SCREEN); }
 static inline unsigned dsn_random(void) { return (unsigned)dsn_call0(DSN_SYS_RANDOM); }
 static inline unsigned dsn_device(void *info, int info_len) { return (unsigned)dsn_call2(DSN_SYS_DEVICE, (long)info, info_len); }
-static inline int dsn_panic(const void *text, int text_len) { return (int)dsn_call2(DSN_SYS_PANIC, (long)text, text_len); }
+// dsn_panic: in dessen.h (the app-side layer).
 static inline void dsn_clear(void) { dsn_call0(DSN_SYS_CLEAR); }
 static inline void dsn_fill(int x, int y, int w, int h, int color) { dsn_call3(DSN_SYS_FILL, (long)(((unsigned)x & 0xffff) | ((unsigned)y & 0xffff) << 16), (long)(((unsigned)w & 0xffff) | ((unsigned)h & 0xffff) << 16), (long)(((unsigned)color & 0xff))); }
 static inline void dsn_fill_round(int x, int y, int w, int h, int color, int radius, int corners) { dsn_call3(DSN_SYS_FILL_ROUND, (long)(((unsigned)x & 0xffff) | ((unsigned)y & 0xffff) << 16), (long)(((unsigned)w & 0xffff) | ((unsigned)h & 0xffff) << 16), (long)(((unsigned)color & 0xff) | ((unsigned)radius & 0xff) << 8 | ((unsigned)corners & 0xff) << 16)); }
@@ -92,14 +92,13 @@ static inline int dsn_bitmap(int x, int y, int w, int h, const void *data, int d
 static inline int dsn_set_clip(int x, int y, int w, int h) { return (int)dsn_call2(DSN_SYS_SET_CLIP, (long)(((unsigned)x & 0xffff) | ((unsigned)y & 0xffff) << 16), (long)(((unsigned)w & 0xffff) | ((unsigned)h & 0xffff) << 16)); }
 static inline int dsn_button_hints(const void *labels, int labels_len) { return (int)dsn_call2(DSN_SYS_BUTTON_HINTS, (long)labels, labels_len); }
 static inline int dsn_describe(int x, int y, int w, int h, const void *report, int report_len) { return (int)dsn_call4(DSN_SYS_DESCRIBE, (long)(((unsigned)x & 0xffff) | ((unsigned)y & 0xffff) << 16), (long)(((unsigned)w & 0xffff) | ((unsigned)h & 0xffff) << 16), (long)report, report_len); }
-static inline int dsn_image_draw(const void *path, int path_len, int x, int y, int max_w, int max_h, int flags) { return (int)dsn_call5(DSN_SYS_IMAGE_DRAW, (long)path, path_len, (long)(((unsigned)x & 0xffff) | ((unsigned)y & 0xffff) << 16), (long)(((unsigned)max_w & 0xffff) | ((unsigned)max_h & 0xffff) << 16), (long)(((unsigned)flags & 0xff))); }
+static inline int dsn_back_button(int x, int y, int w, int h) { return (int)dsn_call2(DSN_SYS_BACK_BUTTON, (long)(((unsigned)x & 0xffff) | ((unsigned)y & 0xffff) << 16), (long)(((unsigned)w & 0xffff) | ((unsigned)h & 0xffff) << 16)); }
 static inline unsigned dsn_time(void) { return (unsigned)dsn_call0(DSN_SYS_TIME); }
 static inline int dsn_device_id(void *id, int id_len) { return (int)dsn_call2(DSN_SYS_DEVICE_ID, (long)id, id_len); }
 static inline int dsn_clock(void *t, int t_len) { return (int)dsn_call2(DSN_SYS_CLOCK, (long)t, t_len); }
 static inline int dsn_random_bytes(void *buf, int buf_len) { return (int)dsn_call2(DSN_SYS_RANDOM_BYTES, (long)buf, buf_len); }
 static inline int dsn_locale(void *code, int code_len) { return (int)dsn_call2(DSN_SYS_LOCALE, (long)code, code_len); }
 static inline int dsn_text_input(const char *prompt, int prompt_len, void *text, int text_len) { return (int)dsn_call4(DSN_SYS_TEXT_INPUT, (long)prompt, prompt_len, (long)text, text_len); }
-static inline int dsn_text_input_with(const char *prompt, int prompt_len, const void *initial, int initial_len, void *text, int text_len) { return (int)dsn_call6(DSN_SYS_TEXT_INPUT_WITH, (long)prompt, prompt_len, (long)initial, initial_len, (long)text, text_len); }
 static inline int dsn_fs_list(const void *path, int path_len, void *entries, int entries_len) { return (int)dsn_call4(DSN_SYS_FS_LIST, (long)path, path_len, (long)entries, entries_len); }
 static inline int dsn_fs_read(const void *path, int path_len, void *data, int data_len) { return (int)dsn_call4(DSN_SYS_FS_READ, (long)path, path_len, (long)data, data_len); }
 static inline int dsn_fs_write(const void *path, int path_len, const void *data, int data_len) { return (int)dsn_call4(DSN_SYS_FS_WRITE, (long)path, path_len, (long)data, data_len); }
@@ -107,14 +106,9 @@ static inline int dsn_fs_delete(const void *path, int path_len) { return (int)ds
 static inline int dsn_fs_app_dir(void *path, int path_len) { return (int)dsn_call2(DSN_SYS_FS_APP_DIR, (long)path, path_len); }
 static inline int dsn_keystore(const void *path, int path_len, const void *key, int key_len, unsigned expires) { return (int)dsn_call5(DSN_SYS_KEYSTORE, (long)path, path_len, (long)key, key_len, (long)expires); }
 static inline int dsn_fs_read_at(const void *path, int path_len, unsigned offset, void *data, int data_len) { return (int)dsn_call5(DSN_SYS_FS_READ_AT, (long)path, path_len, (long)offset, (long)data, data_len); }
-static inline int dsn_fs_folder(int kind, const void *sub, int sub_len, void *path, int path_len) { return (int)dsn_call5(DSN_SYS_FS_FOLDER, (long)kind, (long)sub, sub_len, (long)path, path_len); }
+static inline int dsn_image_convert(const void *src, int src_len, const void *dest, int dest_len, int height) { return (int)dsn_call5(DSN_SYS_IMAGE_CONVERT, (long)src, src_len, (long)dest, dest_len, (long)(((unsigned)height & 0xffff))); }
 static inline int dsn_net_request(const void *head, int head_len, const void *body, int body_len, void *resp, int resp_len) { return (int)dsn_call6(DSN_SYS_NET_REQUEST, (long)head, head_len, (long)body, body_len, (long)resp, resp_len); }
-static inline int dsn_fetch_to_sd(const void *url, int url_len, const void *dest, int dest_len) { return (int)dsn_call4(DSN_SYS_FETCH_TO_SD, (long)url, url_len, (long)dest, dest_len); }
-static inline int dsn_http_request_to_sd(const void *request, int request_len, const void *body, int body_len, const void *dest, int dest_len) { return (int)dsn_call6(DSN_SYS_HTTP_REQUEST_TO_SD, (long)request, request_len, (long)body, body_len, (long)dest, dest_len); }
-static inline int dsn_http_response_head(void *head, int head_len) { return (int)dsn_call2(DSN_SYS_HTTP_RESPONSE_HEAD, (long)head, head_len); }
-static inline int dsn_download_start(const void *request, int request_len, const void *body, int body_len, const void *dest, int dest_len) { return (int)dsn_call6(DSN_SYS_DOWNLOAD_START, (long)request, request_len, (long)body, body_len, (long)dest, dest_len); }
-static inline int dsn_download_status(void *progress, int progress_len) { return (int)dsn_call2(DSN_SYS_DOWNLOAD_STATUS, (long)progress, progress_len); }
-static inline int dsn_download_cancel(void) { return (int)dsn_call0(DSN_SYS_DOWNLOAD_CANCEL); }
+static inline int dsn_fetch_to_sd(const void *request, int request_len, const void *dest, int dest_len) { return (int)dsn_call4(DSN_SYS_FETCH_TO_SD, (long)request, request_len, (long)dest, dest_len); }
 static inline int dsn_hash(int algo, const void *data, int data_len, void *digest, int digest_len) { return (int)dsn_call5(DSN_SYS_HASH, (long)(((unsigned)algo & 0xff)), (long)data, data_len, (long)digest, digest_len); }
 static inline int dsn_aes_cbc(int flags, const void *keyiv, int keyiv_len, const void *data, int data_len, void *dst, int dst_len) { return (int)dsn_call7(DSN_SYS_AES_CBC, (long)(((unsigned)flags & 0xff)), (long)keyiv, keyiv_len, (long)data, data_len, (long)dst, dst_len); }
 static inline int dsn_rsa_keygen(int bits, void *pub, int pub_len, void *priv, int priv_len) { return (int)dsn_call5(DSN_SYS_RSA_KEYGEN, (long)(((unsigned)bits & 0xffff)), (long)pub, pub_len, (long)priv, priv_len); }

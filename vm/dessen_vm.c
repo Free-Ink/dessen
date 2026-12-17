@@ -4,7 +4,7 @@
 
 #include "../sdk/dessen_abi.h"
 
-int dvm_check(const uint8_t *mem, uint32_t len, uint32_t mem_cap) {
+int dvm_load(dvm_t *vm, uint8_t *mem, uint32_t len, uint32_t mem_cap) {
   uint32_t h[4]; // magic, mem_size, entry, api_version (| DSN_IMAGE_RVC)
   if (len < DSN_HEADER_SIZE || len > mem_cap) return DVM_LOAD_INVALID;
   memcpy(h, mem, sizeof h);
@@ -12,20 +12,13 @@ int dvm_check(const uint8_t *mem, uint32_t len, uint32_t mem_cap) {
   if ((h[3] & ~DSN_IMAGE_RVC) != DSN_API_VERSION) return DVM_LOAD_VERSION;
   if (!DVM_RVC && (h[3] & DSN_IMAGE_RVC)) return DVM_LOAD_RVC;
   if (h[1] < len || h[1] > mem_cap || (h[1] & 15) || h[2] >= len || (h[2] & 3)) return DVM_LOAD_INVALID;
-  return DVM_LOAD_OK;
-}
-
-int dvm_load(dvm_t *vm, uint8_t *mem, uint32_t len, uint32_t mem_cap) {
-  uint32_t h[3]; // magic, mem_size, entry
-  if (dvm_check(mem, len, mem_cap) != DVM_LOAD_OK) return 0;
-  memcpy(h, mem, sizeof h);
   memset(mem + len, 0, h[1] - len);
   memset(vm, 0, sizeof *vm);
   vm->mem = mem;
   vm->mem_size = h[1];
   vm->pc = h[2];
   vm->x[2] = h[1]; // sp = top of memory
-  return 1;
+  return DVM_LOAD_OK;
 }
 
 // RV32IM, plus the compressed (C) instructions unless DVM_RVC is 0 (see
@@ -46,69 +39,43 @@ int dvm_load(dvm_t *vm, uint8_t *mem, uint32_t len, uint32_t mem_cap) {
 // forms, the RV64/128-only forms and c.ebreak, which then trap like any
 // illegal 32-bit instruction. HINTs expand to their no-op 32-bit forms.
 #define BITS(lo, n) ((h >> (lo)) & ((1u << (n)) - 1))
-#define SX(v, n) ((uint32_t)((int32_t)((v) << (32 - (n))) >> (32 - (n))))
-static uint32_t encI(uint32_t imm, uint32_t rs1, uint32_t f3, uint32_t rd, uint32_t op) {
-  return imm << 20 | rs1 << 15 | f3 << 12 | rd << 7 | op;
-}
-static uint32_t encS(uint32_t imm, uint32_t rs2, uint32_t rs1, uint32_t f3) {
-  return (imm >> 5) << 25 | rs2 << 20 | rs1 << 15 | f3 << 12 | (imm & 31) << 7 | 0x23;
-}
-static uint32_t encJ(uint32_t o, uint32_t rd) {
-  return (o >> 20 & 1) << 31 | (o >> 1 & 0x3ff) << 21 | (o >> 11 & 1) << 20 | (o & 0xff000) | rd << 7 | 0x6f;
-}
-// The immediates, each computed only in the cases that use it.
-#define CI SX(BITS(12, 1) << 5 | BITS(2, 5), 6) // c.addi, c.li, c.lui, c.andi
-#define CL (BITS(10, 3) << 3 | BITS(6, 1) << 2 | BITS(5, 1) << 6) // c.lw, c.sw
-#define CJ SX(BITS(12, 1) << 11 | BITS(11, 1) << 4 | BITS(9, 2) << 8 | BITS(8, 1) << 10 | \
-              BITS(7, 1) << 6 | BITS(6, 1) << 7 | BITS(3, 3) << 1 | BITS(2, 1) << 5, 12)
-// Out of line, so the 32-bit path's loop keeps its registers.
+static const uint8_t kPerm[][10] = {{0,0,0,23,22,26,27,28,29,24}, {0,0,0,26,22,0,0,0,23,24}, {0,0,0,26,9,0,0,0,10,11}, {20,21,22,23,24,0,0,0,0,0}, {12,13,14,15,16,0,0,0,0,0}, {25,27,28,26,24,0,0,0,0,0}, {26,27,22,23,24,0,0,0,0,0}, {0,0,0,0,0,26,27,9,10,11}, {25,21,22,23,27,26,30,28,29,24}, {25,8,9,26,27,0,0,0,10,11}};
+static const uint32_t kBit12[] = {0x02000000u, 0x02000000u, 0x02000000u, 0xfe000000u, 0xfffe0000u, 0xe0000000u, 0x02000000u, 0x02000000u, 0x801ff000u, 0xf0000080u};
+// The 32-bit instruction each form stands for, its register fields holding
+// x0, x1, x2 or 3: rd, 4: rd', 5: rs2', 6: rs2 of the 16-bit one; 0: illegal.
+static const uint16_t kTpl[36] = {2688, 0, 4753, 0, 0, 0, 45074, 0, 3456, 131, 384, 388, 0, 3, 4101, 4109, 3464, 0, 2449, 0, 0, 0, 51218, 0, 2304, 4648, 4712, 4664, 45638, 45606, 45622, 45630, 3079, 3207, 49542, 52614};
+static const uint8_t kOps[8] = {0x13, 0x03, 0x23, 0x6f, 0x37, 0x63, 0x33, 0x67};
+static const uint8_t kFmt[18] = {160, 161, 170, 162, 131, 67, 138, 153, 163, 166, 170, 167, 53, 51, 170, 170, 170, 170};
 DVM_NOINLINE static uint32_t rvc(uint32_t h) {
-  const uint32_t rd = BITS(7, 5), rs2 = BITS(2, 5), rdp = 8 + BITS(7, 3), rs2p = 8 + BITS(2, 3);
-  switch ((h & 3) << 3 | h >> 13) {
-    case 000: { // c.addi4spn
-      const uint32_t u = BITS(11, 2) << 4 | BITS(7, 4) << 6 | BITS(6, 1) << 2 | BITS(5, 1) << 3;
-      return u ? encI(u, 2, 0, rs2p, 0x13) : 0;
-    }
-    case 002: return encI(CL, rdp, 2, rs2p, 0x03); // c.lw
-    case 006: return encS(CL, rs2p, rdp, 2);       // c.sw
-    case 010:
-    case 012: return encI(CI, h & 0x4000 ? 0 : rd, 0, rd, 0x13); // c.addi, c.nop; c.li
-    case 011:
-    case 015: return encJ(CJ, ~h >> 15 & 1);                     // c.jal; c.j
-    case 013:
-      if (rd == 2) { // c.addi16sp
-        const uint32_t i = SX(BITS(12, 1) << 9 | BITS(6, 1) << 4 | BITS(5, 1) << 6 | BITS(3, 2) << 7 | BITS(2, 1) << 5, 10);
-        return i ? encI(i, 2, 0, 2, 0x13) : 0;
-      }
-      return CI ? CI << 12 | rd << 7 | 0x37 : 0; // c.lui
-    case 014: { // c.srli, c.srai, c.andi, c.sub/xor/or/and
-      const uint32_t k = BITS(10, 2), alu = BITS(5, 2);
-      if (k == 2) return encI(CI, rdp, 7, rdp, 0x13);
-      if (h & 0x1000) return 0; // shamt[5] on RV32, or c.subw/c.addw
-      if (k < 2) return encI(k << 10 | rs2, rdp, 5, rdp, 0x13);
-      return encI((alu ? 0 : 0x400) | rs2p, rdp, 0x7640 >> alu * 4 & 7, rdp, 0x33);
-    }
-    case 016:
-    case 017: { // c.beqz, c.bnez
-      const uint32_t o = SX(BITS(12, 1) << 8 | BITS(10, 2) << 3 | BITS(5, 2) << 6 | BITS(3, 2) << 1 | BITS(2, 1) << 5, 9);
-      return (o >> 12 & 1) << 31 | (o >> 5 & 63) << 25 | rdp << 15 | (h >> 13 & 1) << 12 | (o >> 1 & 15) << 8 |
-             (o >> 11 & 1) << 7 | 0x63;
-    }
-    case 020: return h & 0x1000 ? 0 : encI(rs2, rd, 1, rd, 0x13); // c.slli
-    case 022: // c.lwsp
-      return rd ? encI(BITS(12, 1) << 5 | BITS(4, 3) << 2 | BITS(2, 2) << 6, 2, 2, rd, 0x03) : 0;
-    case 024:
-      if (rs2) return encI(rs2, h & 0x1000 ? rd : 0, 0, rd, 0x33); // c.add, c.mv
-      return rd ? encI(0, rd, 0, BITS(12, 1), 0x67) : 0;            // c.jalr, c.jr; c.ebreak
-    case 026: return encS(BITS(9, 4) << 2 | BITS(7, 2) << 6, rs2, 2, 2); // c.swsp
-    default: return 0;
+  const uint32_t rd = BITS(7, 5), rs2 = BITS(2, 5);
+  const uint32_t regs[4] = {rd, 8 + BITS(7, 3), 8 + BITS(2, 3), rs2};
+  uint32_t q = (h & 3) << 3 | h >> 13;
+  if (q == 013 && rd == 2) q = 24; // c.addi16sp
+  if (q == 014) {
+    const uint32_t k = BITS(10, 2);
+    if (k != 2 && (h & 0x1000)) return 0;
+    q = k == 3 ? 28 + BITS(5, 2) : 25 + k;
   }
+  if (q == 024) {
+    if (!rs2 && !rd) return 0;
+    q = 32 + (h >> 12 & 1) + (rs2 ? 2 : 0);
+  }
+  if ((q == 020 && (h & 0x1000)) || (q == 022 && !rd)) return 0;
+  const uint32_t t = kTpl[q];
+  const unsigned f = kFmt[q / 2] >> (q & 1) * 4 & 15;
+  uint32_t in = kOps[t & 7] | (t >> 3 & 7) << 12 | (t >> 6 & 1) << 30;
+  for (unsigned i = 0, at = 7; i < 3; i++, at += i == 1 ? 8 : 5) {
+    const uint32_t code = t >> (7 + 3 * i) & 7;
+    in |= (code > 2 ? regs[code - 3] : code) << at;
+  }
+  if (!t) return 0;
+  if (f > 9) return in;
+  uint32_t imm = h & 0x1000 ? kBit12[f] : 0;
+  for (unsigned i = 0; i < 10; i++)
+    if (kPerm[f][i] && (h >> (i + 2) & 1)) imm |= 1u << kPerm[f][i];
+  if (!imm && (1u << f & (1u << 0 | 1u << 4 | 1u << 5))) return 0; // reserved: a zero immediate
+  return in | imm;
 }
-#undef CI
-#undef CL
-#undef CJ
-#undef BITS
-#undef SX
 #endif
 
 void *dvm_ptr(dvm_t *vm, uint32_t addr, uint32_t len) {

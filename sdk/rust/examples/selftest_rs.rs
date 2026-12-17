@@ -2,7 +2,7 @@
 // header and entry point (it runs at all), the generated constants and calls,
 // the heap under `alloc` (growing and shrinking in place), and the SDK's own
 // memcpy, memmove and memset (src/mem.rs). Exits 0 on success, or the number
-// of the first check that failed. A panic exits with dessen::PANIC_EXIT_CODE.
+// of the first check that failed. A panic exits with DSN_EXIT_PANIC.
 #![no_std]
 #![no_main]
 #![forbid(unsafe_code)]

@@ -2,13 +2,16 @@
 // binding as the firmware, with a draw target that prints each call. Keys on
 // stdin stand in for buttons: c confirm, C confirm held, b back, p prev, n next. Exits with
 // the app's exit code, or 101 on a memory fault, 102 on an illegal instruction
-// and 103 when the board cannot drive the app (its manifest's "requires").
+// and 103 (DSN_EXIT_NEEDS) when the board cannot drive the app (its
+// manifest's "requires").
 //
 // The board has buttons and no touch, unless DESSEN_BOARD says touch, buttons
 // or both, and no PSRAM, unless DESSEN_PSRAM is set; DESSEN_SCREEN=<w>x<h>
 // sets the panel (800x480). `t<x>,<y>;` on
-// stdin taps there, `T<x>,<y>;` long-presses there, and ^ v < > swipe up,
-// down, left and right.
+// stdin taps there (Back, as `b`, inside the app's dsn_back_button rect,
+// also while a download keeps it parked), `T<x>,<y>;` long-presses there,
+// and ^ v < > swipe up, down, left and right. The app's folder (/app) is
+// made under DESSEN_FS_ROOT.
 //
 // DESSEN_FS_ROOT=<dir> is the app's storage, and holds what the firmware
 // would give it: <dir>/.dessen/shelf.tsv, when there is one, is the shelf in

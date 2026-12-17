@@ -2,7 +2,7 @@
 name: dessen-app
 description: >-
   Author a dessen app — a small sandboxed program (C, Rust, or Zig) that runs
-  inside CrossPoint / FreeInk e-paper reader firmware via the ~2.4 KB
+  inside CrossPoint / FreeInk e-paper reader firmware via the ~1.3 KB
   RV32IMC/RV32IM interpreter in this repo. Use when someone wants to write, build, or debug a
   dessen app, add a new capability/syscall, make a custom home launcher, react
   to firmware events (reader.open/exit/end, book.downloaded, sleep.enter), read
@@ -13,8 +13,8 @@ description: >-
 
 # Authoring a dessen app
 
-A dessen app is a freestanding **RV32IMC** binary (rv32imc by default; plain
-RV32IM works too; no float, ≤64 KB flat memory) that the firmware runs in-process. It draws through
+A dessen app is a freestanding **RV32IM** binary (rv32im by default; RV32IMC
+only on a VM built with `DVM_RVC=1`; no float, ≤64 KB flat memory) that the firmware runs in-process. It draws through
 the FreeInk SDK and reaches the device only through system calls. Not flashed,
 not a browser script.
 
@@ -155,19 +155,34 @@ Groups an app can use:
   `dsn_locale` (BCP47 UI language, e.g. `"en"`).
 - **Draw:** `dsn_clear`, `dsn_fill` / `dsn_fill_round`, `dsn_stroke`, `dsn_line`,
   `dsn_triangle`, `dsn_text` / `dsn_text_box`, `dsn_measure_text`,
-  `dsn_line_height`, `dsn_bitmap`.
-- **For tests:** `dsn_describe(x, y, w, h, "kind\nlabel\nkey=value", len)` says what
-  was drawn where (a device ignores it; the desktop records it, `dsn test` reads it).
-- **Text input:** `dsn_text_input` (the firmware runs its own on-screen keyboard);
-  `dsn_text_input_with` opens it on text to edit (an existing value).
+  `dsn_line_height`, `dsn_bitmap`; `dsn_back_button(x, y, w, h)` (where the
+  app's own back arrow is: a tap there is Back, also during a download; w=0
+  clears it).
+- **For tests** (desktop only; a device answers -1): `dsn_describe(x, y, w, h,
+  "kind\nlabel\nkey=value", len)` says what was drawn where (the desktop records
+  it, `dsn test` reads it). `dsn_panic(text, len)` (C, the SDK layer) writes
+  the text to `crash_report.txt` in the app's folder, hands it to the desktop and ends
+  the app with 112, on a device too; a Rust panic does the same.
+- **Text input:** `dsn_text_input` (the firmware runs its own on-screen keyboard).
 - **Storage** (scoped to the SD card): `dsn_fs_read` / `dsn_fs_read_at`
   (ranged, for files bigger than app memory) / `dsn_fs_write` / `dsn_fs_list` /
-  `dsn_fs_delete` / `dsn_fs_app_dir` / `dsn_keystore`; `dsn_image_draw` (a JPEG or PNG drawn straight into the frame, no pixels on the app's heap).
-- **Network** (async): `dsn_net_request`, `dsn_fetch_to_sd`, `dsn_http_request_to_sd`
-  (a request with headers, saved to a file), `dsn_http_response_head`;
-  `dsn_download_start` / `dsn_download_status` / `dsn_download_cancel` run the
-  same download while the app runs on (`DSN_EV_DOWNLOAD` events, its own bar
-  and Cancel). The firmware draws nothing for any of them: draw your popup first.
+  `dsn_fs_delete` / `dsn_fs_app_dir` / `dsn_keystore`; `dsn_image_convert`
+  (a JPEG or PNG made a 1-bit BMP by the host's cover converter; blocks;
+  `DSN_ERR_FORMAT` for what it cannot read).
+- **Network** (async): `dsn_net_request` and `dsn_fetch_to_sd` (a GET saved to
+  a file; Back and Home cancel it) take one request text, `"GET <url>"` then
+  `Name: value` header lines. The firmware draws nothing for either: draw your
+  popup first.
+- **The app-side layer** (SDK code over the calls, no firmware cost; see
+  `docs/writing-apps.md`, *The app-side layer*): C `dsn_request_get/post/
+  header/send/save`, `dsn_config_path` / `dsn_cache_path`, a bounded cache
+  (`dsn_cache_get/put/remove(name, slots, key, out, cap)`: at most `slots` files,
+  least recently used reused; get is 0 on a miss), `dsn_require(DSN_NEED_*)`
+  (ends with `DSN_EXIT_NEEDS`, 103), `dsn_image_draw(bmp, x, y)` (a BMP in strips);
+  Rust `http::Request` (`.header`, `.body`, `.send(&mut buf)`, `.save_to(path)`),
+  `files::config` / `files::cache` (a `files::Path`), `files::Cache::new(name,
+  slots)` (`.get(key)` an `Option<Path>`, `.put(key)?`, `.remove(key)`), `app::require(Need::*)`,
+  `image::draw(path, x, y)`, `dessen::Error` (`Error::from(code)`).
 - **Crypto:** `dsn_hash`, `dsn_aes_cbc`, `dsn_rsa_keygen/encrypt/decrypt/sign`,
   `dsn_pkcs12_parse`.
 - **Board:** `dsn_battery` (percent + power state in the 2nd byte, `DSN_PWR_*`),
@@ -214,11 +229,12 @@ each event carries: `docs/writing-apps.md#reacting-to-firmware-events`.
 
 ## Other languages
 
-Nothing is C-specific — an app is just an RV32IMC/RV32IM image reached through `ecall`.
+Nothing is C-specific — an app is just an RV32IM/RV32IMC image reached through `ecall`.
 `make rust` / `make zig` build `apps/hello.rs` / `apps/hello.zig` against the
 **generated** wrappers `sdk/dessen.rs` / `sdk/dessen.zig` (same crt0.S + app.ld
-as C). Target `imc` (the default: smaller code) or `im`; `make test` runs both.
-A VM built with `-DDVM_RVC=0` refuses an `imc` image at load.
+as C). Target `im` (the default, which every VM runs) or `imc` (smaller code,
+only on a VM built with `-DDVM_RVC=1`; the default VM refuses it at load);
+`make test` runs both.
 `readstats.rs` is a full Rust example.
 
 ## Add a capability (one new call)
@@ -226,7 +242,7 @@ A VM built with `-DDVM_RVC=0` refuses an `imc` image at load.
 Only when a real app needs something no call exposes. Append one line to
 `abi/freeink.api`, add any enum to `sdk/dessen_abi.h`, run `python3 tools/gen_api.py`
 (or `make test`), and **sanitize every app value** in the host statement (`clip`
-rects, `pin` points, range-check enums, bounds-check buffers via `buf`/`out`).
+or `shape` rects, `place` points, range-check enums, bounds-check buffers via `buf`/`out`).
 Full recipe + the "when NOT to proceed without asking" list (network, filesystem,
 Bluetooth, raising the 64 KB cap) are in `AGENTS.md`. A service-backed call
 (frontlight, files, net) needs firmware wiring in crosspoint-reader — flag it.

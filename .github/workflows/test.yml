@@ -1,6 +1,6 @@
 # `make test` on every pull request and every push to master: the VM (with and
 # without compressed instructions), the binding, the runner, and the C and Rust
-# apps, built once as rv32imc (the default) and once as rv32im.
+# apps, built once as rv32im (the default) and once as rv32imc.
 # The xpui apps and their screen tests are in the dessen-apps repository.
 name: test
 

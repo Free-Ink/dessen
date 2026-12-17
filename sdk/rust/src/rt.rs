@@ -4,7 +4,8 @@
 // the link script.
 
 use crate::{
-    DSN_API_VERSION, DSN_EXIT_PANIC, DSN_IMAGE_RVC, DSN_MAGIC, DSN_SYS_EXIT, dsn_exit, dsn_panic,
+    DSN_API_VERSION, DSN_EXIT_PANIC, DSN_IMAGE_RVC, DSN_MAGIC, DSN_SYS_EXIT, dsn_exit,
+    dsn_fs_app_dir, dsn_fs_write, dsn_panic,
 };
 
 /// The header's `api_version` word: `DSN_API_VERSION`, with `DSN_IMAGE_RVC`
@@ -37,14 +38,11 @@ core::arch::global_asm!(
     exit = const DSN_SYS_EXIT,
 );
 
-/// The exit code an app ends with when it panics: `DSN_EXIT_PANIC`.
-///
-/// The desktop runner prints it, so a panic is told apart from a fault (101,
-/// 102) and from the app's own codes.
-pub const PANIC_EXIT_CODE: i32 = DSN_EXIT_PANIC;
-
-/// Ends the app through `dsn_panic`, which leaves the host why: the runner
-/// prints it, `dsn test` shows it with the walk, the firmware logs it.
+/// Ends the app with `DSN_EXIT_PANIC` (112), so a panic is told apart from a
+/// fault (101, 102) and from the app's own codes, leaving why in `crash_report.txt` in the
+/// app's own folder (`fs_app_dir`), where a device keeps it, and handing it to
+/// `dsn_panic`, a desktop call: the runner prints it and `dsn test` shows it
+/// with the walk (a device has no such call).
 ///
 /// What it says costs bytes in every app that can panic, so by default it is
 /// only what costs next to nothing: the size of an allocation the heap could
@@ -56,8 +54,8 @@ pub const PANIC_EXIT_CODE: i32 = DSN_EXIT_PANIC;
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo) -> ! {
     report(info);
-    // dsn_panic refuses text outside the app's memory and returns; exit then.
-    dsn_exit(PANIC_EXIT_CODE);
+    // dsn_panic ends the app on the desktop; a device answers -1: exit then.
+    dsn_exit(DSN_EXIT_PANIC);
     loop {} // exit never returns; the loop only satisfies `!`
 }
 
@@ -86,11 +84,27 @@ fn report(#[allow(unused_variables)] info: &core::panic::PanicInfo) {
                     format_args!(" at {}:{}:{}", place.file(), place.line(), place.column()),
                 );
             }
-            dsn_panic(text.bytes());
+            say(text.bytes());
             return;
         }
     }
-    dsn_panic(b"");
+    say(b"");
+}
+
+/// Writes `text` to `crash_report.txt` in the app's own folder, then hands it to
+/// `dsn_panic`. Nothing here can panic: it runs inside the panic handler.
+fn say(text: &[u8]) {
+    const NAME: &[u8] = b"/crash_report.txt";
+    let mut path = [0u8; 256];
+    if let Ok(len) = usize::try_from(dsn_fs_app_dir(&mut path))
+        && let Some(slot) = path.get_mut(len..len + NAME.len())
+    {
+        slot.copy_from_slice(NAME);
+        if let Some(whole) = path.get(..len + NAME.len()) {
+            dsn_fs_write(whole, text);
+        }
+    }
+    dsn_panic(text);
 }
 
 /// Reports `out of memory: <size> bytes`, the text written from its end, so
@@ -116,7 +130,7 @@ fn out_of_memory(size: usize) {
     if let Some(head) = text.get_mut(start..end) {
         head.copy_from_slice(prefix);
     }
-    dsn_panic(text.get(start..).unwrap_or_default());
+    say(text.get(start..).unwrap_or_default());
 }
 
 /// The panic's text, cut at the `DSN_PANIC_TEXT_MAX` bytes the host keeps.

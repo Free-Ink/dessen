@@ -21,14 +21,13 @@ pub const DSN_SYS_BITMAP: usize = 25;
 pub const DSN_SYS_SET_CLIP: usize = 26;
 pub const DSN_SYS_BUTTON_HINTS: usize = 27;
 pub const DSN_SYS_DESCRIBE: usize = 28;
-pub const DSN_SYS_IMAGE_DRAW: usize = 29;
+pub const DSN_SYS_BACK_BUTTON: usize = 29;
 pub const DSN_SYS_TIME: usize = 32;
 pub const DSN_SYS_DEVICE_ID: usize = 33;
 pub const DSN_SYS_CLOCK: usize = 35;
 pub const DSN_SYS_RANDOM_BYTES: usize = 34;
 pub const DSN_SYS_LOCALE: usize = 36;
 pub const DSN_SYS_TEXT_INPUT: usize = 40;
-pub const DSN_SYS_TEXT_INPUT_WITH: usize = 41;
 pub const DSN_SYS_FS_LIST: usize = 48;
 pub const DSN_SYS_FS_READ: usize = 49;
 pub const DSN_SYS_FS_WRITE: usize = 50;
@@ -36,14 +35,9 @@ pub const DSN_SYS_FS_DELETE: usize = 51;
 pub const DSN_SYS_FS_APP_DIR: usize = 52;
 pub const DSN_SYS_KEYSTORE: usize = 53;
 pub const DSN_SYS_FS_READ_AT: usize = 54;
-pub const DSN_SYS_FS_FOLDER: usize = 55;
+pub const DSN_SYS_IMAGE_CONVERT: usize = 55;
 pub const DSN_SYS_NET_REQUEST: usize = 56;
 pub const DSN_SYS_FETCH_TO_SD: usize = 57;
-pub const DSN_SYS_HTTP_REQUEST_TO_SD: usize = 58;
-pub const DSN_SYS_HTTP_RESPONSE_HEAD: usize = 59;
-pub const DSN_SYS_DOWNLOAD_START: usize = 60;
-pub const DSN_SYS_DOWNLOAD_STATUS: usize = 61;
-pub const DSN_SYS_DOWNLOAD_CANCEL: usize = 62;
 pub const DSN_SYS_HASH: usize = 64;
 pub const DSN_SYS_AES_CBC: usize = 65;
 pub const DSN_SYS_RSA_KEYGEN: usize = 66;
@@ -164,14 +158,13 @@ pub fn bitmap(x: i32, y: i32, w: i32, h: i32, data: []const u8, bw: i32, bh: i32
 pub fn set_clip(x: i32, y: i32, w: i32, h: i32) i32 { return call2(DSN_SYS_SET_CLIP, @as(usize, (@as(u32, @bitCast(x)) & 0xffff) | ((@as(u32, @bitCast(y)) & 0xffff) << 16)), @as(usize, (@as(u32, @bitCast(w)) & 0xffff) | ((@as(u32, @bitCast(h)) & 0xffff) << 16))); }
 pub fn button_hints(labels: []const u8) i32 { return call2(DSN_SYS_BUTTON_HINTS, @intFromPtr(labels.ptr), labels.len); }
 pub fn describe(x: i32, y: i32, w: i32, h: i32, report: []const u8) i32 { return call4(DSN_SYS_DESCRIBE, @as(usize, (@as(u32, @bitCast(x)) & 0xffff) | ((@as(u32, @bitCast(y)) & 0xffff) << 16)), @as(usize, (@as(u32, @bitCast(w)) & 0xffff) | ((@as(u32, @bitCast(h)) & 0xffff) << 16)), @intFromPtr(report.ptr), report.len); }
-pub fn image_draw(path: []const u8, x: i32, y: i32, max_w: i32, max_h: i32, flags: i32) i32 { return call5(DSN_SYS_IMAGE_DRAW, @intFromPtr(path.ptr), path.len, @as(usize, (@as(u32, @bitCast(x)) & 0xffff) | ((@as(u32, @bitCast(y)) & 0xffff) << 16)), @as(usize, (@as(u32, @bitCast(max_w)) & 0xffff) | ((@as(u32, @bitCast(max_h)) & 0xffff) << 16)), @as(usize, (@as(u32, @bitCast(flags)) & 0xff))); }
+pub fn back_button(x: i32, y: i32, w: i32, h: i32) i32 { return call2(DSN_SYS_BACK_BUTTON, @as(usize, (@as(u32, @bitCast(x)) & 0xffff) | ((@as(u32, @bitCast(y)) & 0xffff) << 16)), @as(usize, (@as(u32, @bitCast(w)) & 0xffff) | ((@as(u32, @bitCast(h)) & 0xffff) << 16))); }
 pub fn time() u32 { return @as(u32, @bitCast(call0(DSN_SYS_TIME))); }
 pub fn device_id(id: []u8) i32 { return call2(DSN_SYS_DEVICE_ID, @intFromPtr(id.ptr), id.len); }
 pub fn clock(t: []u8) i32 { return call2(DSN_SYS_CLOCK, @intFromPtr(t.ptr), t.len); }
 pub fn random_bytes(buf: []u8) i32 { return call2(DSN_SYS_RANDOM_BYTES, @intFromPtr(buf.ptr), buf.len); }
 pub fn locale(code: []u8) i32 { return call2(DSN_SYS_LOCALE, @intFromPtr(code.ptr), code.len); }
 pub fn text_input(prompt: []const u8, text: []u8) i32 { return call4(DSN_SYS_TEXT_INPUT, @intFromPtr(prompt.ptr), prompt.len, @intFromPtr(text.ptr), text.len); }
-pub fn text_input_with(prompt: []const u8, initial: []const u8, text: []u8) i32 { return call6(DSN_SYS_TEXT_INPUT_WITH, @intFromPtr(prompt.ptr), prompt.len, @intFromPtr(initial.ptr), initial.len, @intFromPtr(text.ptr), text.len); }
 pub fn fs_list(path: []const u8, entries: []u8) i32 { return call4(DSN_SYS_FS_LIST, @intFromPtr(path.ptr), path.len, @intFromPtr(entries.ptr), entries.len); }
 pub fn fs_read(path: []const u8, data: []u8) i32 { return call4(DSN_SYS_FS_READ, @intFromPtr(path.ptr), path.len, @intFromPtr(data.ptr), data.len); }
 pub fn fs_write(path: []const u8, data: []const u8) i32 { return call4(DSN_SYS_FS_WRITE, @intFromPtr(path.ptr), path.len, @intFromPtr(data.ptr), data.len); }
@@ -179,14 +172,9 @@ pub fn fs_delete(path: []const u8) i32 { return call2(DSN_SYS_FS_DELETE, @intFro
 pub fn fs_app_dir(path: []u8) i32 { return call2(DSN_SYS_FS_APP_DIR, @intFromPtr(path.ptr), path.len); }
 pub fn keystore(path: []const u8, key: []const u8, expires: u32) i32 { return call5(DSN_SYS_KEYSTORE, @intFromPtr(path.ptr), path.len, @intFromPtr(key.ptr), key.len, @as(usize, expires)); }
 pub fn fs_read_at(path: []const u8, offset: u32, data: []u8) i32 { return call5(DSN_SYS_FS_READ_AT, @intFromPtr(path.ptr), path.len, @as(usize, offset), @intFromPtr(data.ptr), data.len); }
-pub fn fs_folder(kind: i32, sub: []const u8, path: []u8) i32 { return call5(DSN_SYS_FS_FOLDER, @as(usize, @as(u32, @bitCast(kind))), @intFromPtr(sub.ptr), sub.len, @intFromPtr(path.ptr), path.len); }
+pub fn image_convert(src: []const u8, dest: []const u8, height: i32) i32 { return call5(DSN_SYS_IMAGE_CONVERT, @intFromPtr(src.ptr), src.len, @intFromPtr(dest.ptr), dest.len, @as(usize, (@as(u32, @bitCast(height)) & 0xffff))); }
 pub fn net_request(head: []const u8, body: []const u8, resp: []u8) i32 { return call6(DSN_SYS_NET_REQUEST, @intFromPtr(head.ptr), head.len, @intFromPtr(body.ptr), body.len, @intFromPtr(resp.ptr), resp.len); }
-pub fn fetch_to_sd(url: []const u8, dest: []const u8) i32 { return call4(DSN_SYS_FETCH_TO_SD, @intFromPtr(url.ptr), url.len, @intFromPtr(dest.ptr), dest.len); }
-pub fn http_request_to_sd(request: []const u8, body: []const u8, dest: []const u8) i32 { return call6(DSN_SYS_HTTP_REQUEST_TO_SD, @intFromPtr(request.ptr), request.len, @intFromPtr(body.ptr), body.len, @intFromPtr(dest.ptr), dest.len); }
-pub fn http_response_head(head: []u8) i32 { return call2(DSN_SYS_HTTP_RESPONSE_HEAD, @intFromPtr(head.ptr), head.len); }
-pub fn download_start(request: []const u8, body: []const u8, dest: []const u8) i32 { return call6(DSN_SYS_DOWNLOAD_START, @intFromPtr(request.ptr), request.len, @intFromPtr(body.ptr), body.len, @intFromPtr(dest.ptr), dest.len); }
-pub fn download_status(progress: []u8) i32 { return call2(DSN_SYS_DOWNLOAD_STATUS, @intFromPtr(progress.ptr), progress.len); }
-pub fn download_cancel() i32 { return call0(DSN_SYS_DOWNLOAD_CANCEL); }
+pub fn fetch_to_sd(request: []const u8, dest: []const u8) i32 { return call4(DSN_SYS_FETCH_TO_SD, @intFromPtr(request.ptr), request.len, @intFromPtr(dest.ptr), dest.len); }
 pub fn hash(algo: i32, data: []const u8, digest: []u8) i32 { return call5(DSN_SYS_HASH, @as(usize, (@as(u32, @bitCast(algo)) & 0xff)), @intFromPtr(data.ptr), data.len, @intFromPtr(digest.ptr), digest.len); }
 pub fn aes_cbc(flags: i32, keyiv: []const u8, data: []const u8, dst: []u8) i32 { return call7(DSN_SYS_AES_CBC, @as(usize, (@as(u32, @bitCast(flags)) & 0xff)), @intFromPtr(keyiv.ptr), keyiv.len, @intFromPtr(data.ptr), data.len, @intFromPtr(dst.ptr), dst.len); }
 pub fn rsa_keygen(bits: i32, pub_: []u8, priv: []u8) i32 { return call5(DSN_SYS_RSA_KEYGEN, @as(usize, (@as(u32, @bitCast(bits)) & 0xffff)), @intFromPtr(pub_.ptr), pub_.len, @intFromPtr(priv.ptr), priv.len); }
@@ -209,3 +197,31 @@ pub fn book_progress(path: []const u8) i32 { return call2(DSN_SYS_BOOK_PROGRESS,
 pub fn open_home(dest: i32) i32 { return call1(DSN_SYS_OPEN_HOME, @as(usize, (@as(u32, @bitCast(dest)) & 0xff))); }
 pub fn wifi_connect() i32 { return call0(DSN_SYS_WIFI_CONNECT); }
 pub fn book_cover(path: []const u8, height: i32, pixels: []u8) i32 { return call5(DSN_SYS_BOOK_COVER, @intFromPtr(path.ptr), path.len, @as(usize, (@as(u32, @bitCast(height)) & 0xffff)), @intFromPtr(pixels.ptr), pixels.len); }
+
+/// What dsn_device fills in (sdk/dessen_abi.h's dsn_device_info): the safe
+/// area, the panel, its insets, the board's input, PSRAM and hint band.
+pub const DeviceInfo = extern struct {
+    width: u16, height: u16,
+    panel_width: u16, panel_height: u16,
+    inset_top: u16, inset_right: u16, inset_bottom: u16, inset_left: u16,
+    min_touch: u16,
+    has_touch: u8, has_buttons: u8,
+    orientation: u8,
+    has_psram: u8,
+    hint_height: u16,
+};
+comptime {
+    if (@sizeOf(DeviceInfo) != 24) @compileError("DeviceInfo must match dsn_device_info");
+}
+
+/// The running board, as dsn_device answers (a field it leaves out is 0).
+pub fn device_info() DeviceInfo {
+    var info = DeviceInfo{
+        .width = 0, .height = 0, .panel_width = 0, .panel_height = 0,
+        .inset_top = 0, .inset_right = 0, .inset_bottom = 0, .inset_left = 0,
+        .min_touch = 0, .has_touch = 0, .has_buttons = 0, .orientation = 0,
+        .has_psram = 0, .hint_height = 0,
+    };
+    _ = device(@as([*]u8, @ptrCast(&info))[0..@sizeOf(DeviceInfo)]);
+    return info;
+}

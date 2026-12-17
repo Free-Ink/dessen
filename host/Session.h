@@ -41,8 +41,9 @@ class Session {
   Session& operator=(const Session&) = delete;
 
   // Loads the image and checks the manifest. 0, or the runner's exit status
-  // (2: a bad image or manifest, 103: the board cannot drive the app) with the
-  // reason in error().
+  // (2: a bad image or manifest, DSN_EXIT_NEEDS: the board cannot drive the
+  // app) with the reason in error(). Makes the app's folder in the storage
+  // root when it is not there, as a device always has it.
   int start();
   // Runs until the app waits for an event the input does not have yet, or ends.
   void run();
@@ -61,6 +62,10 @@ class Session {
   std::vector<uint8_t> png() const { return snapshot_ ? snapshot_->png() : std::vector<uint8_t>(); }
   const Snapshot* snapshot() const { return snapshot_.get(); }
 
+  // The rect the app gave back_button (panel pixels; empty when none): where
+  // a tap is Back, for a test that taps the way back while no frame shows it.
+  const freeink::ui::Rect& backButton() const { return services_.backButtonRect(); }
+
   FreeInkHost& host() { return host_; }
   uint8_t* memory() { return mem_.data(); }
 
@@ -77,6 +82,10 @@ class Session {
   freeink::ui::InputSnapshot in_{};
   FreeInkHost::Swipe swipe_ = FreeInkHost::SwipeNone;
   bool waiting_ = false, ended_ = false;
+  bool backAfterCancel_ = false;  // Back stopped a download: the app gets it once it waits
+  // The app refreshed between that stop and its Back: the frame is held off
+  // the panel ("# held"), shown only if the Back draws nothing ("# unheld").
+  bool holding_ = false;
   std::string error_;
 };
 

@@ -1,11 +1,12 @@
-// The RV32C decoder: every compressed opcode the VM accepts against the 32-bit
-// instruction it stands for (encodings from GNU as: c.* assembled for rv32imc,
-// the expansion for rv32im), every reserved or unsupported encoding trapping,
-// and fetches at the edges of the block. Then the image header's DSN_IMAGE_RVC
-// bit at load. Built with the VM itself, so it sees the static expander; built
-// again with -DDVM_RVC=0 (build/test_norvc), it checks that VM instead: no
-// 16-bit instruction runs, a compressed image is refused, RV32IM runs. Exit 0
-// = all pass.
+// The RV32C decoder (built with -DDVM_RVC=1): every compressed opcode the VM
+// accepts against the 32-bit instruction it stands for (encodings from GNU as:
+// c.* assembled for rv32imc, the expansion for rv32im), every reserved or
+// unsupported encoding trapping, all 65,536 halfwords against the switch the
+// table-driven expander replaced, and fetches at the edges of the block. Then
+// the image header's DSN_IMAGE_RVC bit at load. Built with the VM itself, so it
+// sees the static expander; built again without the flag (build/test_norvc),
+// it checks the default VM instead: no 16-bit instruction runs, a compressed
+// image is refused, RV32IM runs. Exit 0 = all pass.
 #include "dessen_vm.c"
 
 #include <stdio.h>
@@ -70,6 +71,73 @@ static const struct { uint16_t c; uint32_t x; } kPairs[] = {
     {0xdffe, 0x0ff12e23}, // c.swsp t6, 252(sp) -> sw t6, 252(sp)
 };
 
+// The expander the tables replaced, kept as the reference: a switch over
+// the forms, each encoded by hand.
+#undef BITS
+#define BITS(lo, n) ((h >> (lo)) & ((1u << (n)) - 1))
+#define SX(v, n) ((uint32_t)((int32_t)((v) << (32 - (n))) >> (32 - (n))))
+static uint32_t encI(uint32_t imm, uint32_t rs1, uint32_t f3, uint32_t rd, uint32_t op) {
+  return imm << 20 | rs1 << 15 | f3 << 12 | rd << 7 | op;
+}
+static uint32_t encS(uint32_t imm, uint32_t rs2, uint32_t rs1, uint32_t f3) {
+  return (imm >> 5) << 25 | rs2 << 20 | rs1 << 15 | f3 << 12 | (imm & 31) << 7 | 0x23;
+}
+static uint32_t encJ(uint32_t o, uint32_t rd) {
+  return (o >> 20 & 1) << 31 | (o >> 1 & 0x3ff) << 21 | (o >> 11 & 1) << 20 | (o & 0xff000) | rd << 7 | 0x6f;
+}
+// The immediates, each computed only in the cases that use it.
+#define CI SX(BITS(12, 1) << 5 | BITS(2, 5), 6) // c.addi, c.li, c.lui, c.andi
+#define CL (BITS(10, 3) << 3 | BITS(6, 1) << 2 | BITS(5, 1) << 6) // c.lw, c.sw
+#define CJ SX(BITS(12, 1) << 11 | BITS(11, 1) << 4 | BITS(9, 2) << 8 | BITS(8, 1) << 10 | \
+              BITS(7, 1) << 6 | BITS(6, 1) << 7 | BITS(3, 3) << 1 | BITS(2, 1) << 5, 12)
+static uint32_t rvcSwitch(uint32_t h) {
+  const uint32_t rd = BITS(7, 5), rs2 = BITS(2, 5), rdp = 8 + BITS(7, 3), rs2p = 8 + BITS(2, 3);
+  switch ((h & 3) << 3 | h >> 13) {
+    case 000: { // c.addi4spn
+      const uint32_t u = BITS(11, 2) << 4 | BITS(7, 4) << 6 | BITS(6, 1) << 2 | BITS(5, 1) << 3;
+      return u ? encI(u, 2, 0, rs2p, 0x13) : 0;
+    }
+    case 002: return encI(CL, rdp, 2, rs2p, 0x03); // c.lw
+    case 006: return encS(CL, rs2p, rdp, 2);       // c.sw
+    case 010:
+    case 012: return encI(CI, h & 0x4000 ? 0 : rd, 0, rd, 0x13); // c.addi, c.nop; c.li
+    case 011:
+    case 015: return encJ(CJ, ~h >> 15 & 1);                     // c.jal; c.j
+    case 013:
+      if (rd == 2) { // c.addi16sp
+        const uint32_t i = SX(BITS(12, 1) << 9 | BITS(6, 1) << 4 | BITS(5, 1) << 6 | BITS(3, 2) << 7 | BITS(2, 1) << 5, 10);
+        return i ? encI(i, 2, 0, 2, 0x13) : 0;
+      }
+      return CI ? CI << 12 | rd << 7 | 0x37 : 0; // c.lui
+    case 014: { // c.srli, c.srai, c.andi, c.sub/xor/or/and
+      const uint32_t k = BITS(10, 2), alu = BITS(5, 2);
+      if (k == 2) return encI(CI, rdp, 7, rdp, 0x13);
+      if (h & 0x1000) return 0; // shamt[5] on RV32, or c.subw/c.addw
+      if (k < 2) return encI(k << 10 | rs2, rdp, 5, rdp, 0x13);
+      return encI((alu ? 0 : 0x400) | rs2p, rdp, 0x7640 >> alu * 4 & 7, rdp, 0x33);
+    }
+    case 016:
+    case 017: { // c.beqz, c.bnez
+      const uint32_t o = SX(BITS(12, 1) << 8 | BITS(10, 2) << 3 | BITS(5, 2) << 6 | BITS(3, 2) << 1 | BITS(2, 1) << 5, 9);
+      return (o >> 12 & 1) << 31 | (o >> 5 & 63) << 25 | rdp << 15 | (h >> 13 & 1) << 12 | (o >> 1 & 15) << 8 |
+             (o >> 11 & 1) << 7 | 0x63;
+    }
+    case 020: return h & 0x1000 ? 0 : encI(rs2, rd, 1, rd, 0x13); // c.slli
+    case 022: // c.lwsp
+      return rd ? encI(BITS(12, 1) << 5 | BITS(4, 3) << 2 | BITS(2, 2) << 6, 2, 2, rd, 0x03) : 0;
+    case 024:
+      if (rs2) return encI(rs2, h & 0x1000 ? rd : 0, 0, rd, 0x33); // c.add, c.mv
+      return rd ? encI(0, rd, 0, BITS(12, 1), 0x67) : 0;            // c.jalr, c.jr; c.ebreak
+    case 026: return encS(BITS(9, 4) << 2 | BITS(7, 2) << 6, rs2, 2, 2); // c.swsp
+    default: return 0;
+  }
+}
+#undef CI
+#undef CL
+#undef CJ
+#undef BITS
+#undef SX
+
 // Reserved, F/D-only, RV64/128-only, and c.ebreak: all must trap.
 static const uint16_t kIllegal[] = {
     0x0000, // all zeros (defined illegal)
@@ -129,26 +197,32 @@ static int loads(void) {
   uint8_t mem[64];
   const int rvcAnswer = DVM_RVC ? DVM_LOAD_OK : DVM_LOAD_RVC;
   makeImage(DSN_API_VERSION | DSN_IMAGE_RVC);
-  CHECK(dvm_check((const uint8_t *)image, sizeof image, sizeof mem) == rvcAnswer, "rvc image: %d",
-        dvm_check((const uint8_t *)image, sizeof image, sizeof mem));
   memcpy(mem, image, sizeof image);
   dvm_t vm;
-  CHECK(dvm_load(&vm, mem, sizeof image, sizeof mem) == DVM_RVC, "rvc image loads only with DVM_RVC");
+  const int rvcLoad = dvm_load(&vm, mem, sizeof image, sizeof mem);
+  CHECK(rvcLoad == rvcAnswer, "rvc image: %d", rvcLoad);
   // A VM from before the bit compares the whole word with DSN_API_VERSION.
   CHECK((DSN_API_VERSION | DSN_IMAGE_RVC) != DSN_API_VERSION, "an old VM would take an rvc image");
+  // A refused image leaves the VM and the block past it as they were.
+  memset(&vm, 0xa5, sizeof vm);
+  memset(mem, 0xa5, sizeof mem);
   makeImage(DSN_API_VERSION + 1);
-  CHECK(dvm_check((const uint8_t *)image, sizeof image, sizeof mem) == DVM_LOAD_VERSION, "other version");
+  memcpy(mem, image, sizeof image);
+  CHECK(dvm_load(&vm, mem, sizeof image, sizeof mem) == DVM_LOAD_VERSION, "other version");
+  CHECK(vm.pc == 0xa5a5a5a5u && mem[sizeof image] == 0xa5, "a refused image changed the VM or the block");
   makeImage(DSN_API_VERSION);
   image[0] ^= 1;
-  CHECK(dvm_check((const uint8_t *)image, sizeof image, sizeof mem) == DVM_LOAD_INVALID, "bad magic");
-  makeImage(DSN_API_VERSION);
-  CHECK(dvm_check((const uint8_t *)image, sizeof image, 32) == DVM_LOAD_INVALID, "wants more than the cap");
   memcpy(mem, image, sizeof image);
-  CHECK(dvm_load(&vm, mem, sizeof image, sizeof mem) == 1, "rv32im image refused");
+  CHECK(dvm_load(&vm, mem, sizeof image, sizeof mem) == DVM_LOAD_INVALID, "bad magic");
+  makeImage(DSN_API_VERSION);
+  memcpy(mem, image, sizeof image);
+  CHECK(dvm_load(&vm, mem, sizeof image, 32) == DVM_LOAD_INVALID, "wants more than the cap");
+  CHECK(dvm_load(&vm, mem, 8, sizeof mem) == DVM_LOAD_INVALID, "shorter than its header");
+  CHECK(dvm_load(&vm, mem, sizeof image, sizeof mem) == DVM_LOAD_OK, "rv32im image refused");
   const int rc = dvm_run(&vm, 5, noEcall, 0);
   CHECK(rc == DVM_BUDGET && vm.x[10] == 7 && vm.pc == 20 && vm.x[2] == 64, "rv32im run: rc %d a0 %u pc %u", rc,
         vm.x[10], vm.pc);
-  n += 7;
+  n += 9;
 #if !DVM_RVC
   { // A 16-bit instruction is no instruction here, and pc must stay 4-aligned.
     dvm_t bare = vmWith(64);
@@ -171,6 +245,14 @@ int main(void) {
 #if DVM_RVC
   for (size_t i = 0; i < sizeof kPairs / sizeof *kPairs; i++, n++)
     CHECK(rvc(kPairs[i].c) == kPairs[i].x, "%04x expands to %08x, want %08x", kPairs[i].c, rvc(kPairs[i].c), kPairs[i].x);
+  { // Every halfword, the same 32-bit instruction (or 0) as the switch.
+    int differ = 0;
+    for (uint32_t h = 0; h < 0x10000; h++)
+      if ((h & 3) != 3 && rvc(h) != rvcSwitch(h) && differ++ < 8)
+        printf("%04x: tables %08x, switch %08x\n", h, rvc(h), rvcSwitch(h));
+    CHECK(differ == 0, "%d halfwords expand unlike the switch", differ);
+    n++;
+  }
   for (size_t i = 0; i < sizeof kIllegal / sizeof *kIllegal; i++, n++) {
     CHECK(rvc(kIllegal[i]) == 0, "%04x should be illegal, expands to %08x", kIllegal[i], rvc(kIllegal[i]));
     dvm_t vm = vmWith(64);

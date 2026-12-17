@@ -6,6 +6,7 @@
 #include <openssl/pkcs12.h>
 #include <openssl/rand.h>
 #include <openssl/x509.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -147,62 +148,38 @@ std::string fixturePath(std::string_view url) {
 }
 
 
-// What the request carried, names lowercased, for a fixture's .require.
-using Sent = std::vector<std::pair<std::string, std::string>>;
-
-std::string lowered(std::string_view text) {
-  std::string out(text);
-  for (char& letter : out) letter = static_cast<char>(tolower(static_cast<unsigned char>(letter)));
-  return out;
-}
-
-// One "Name: value" line of a fixture file, its value from after the colon's spaces.
-bool splitLine(std::string_view line, std::string& name, std::string& value) {
-  if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
-  const size_t colon = line.find(':');
-  if (colon == std::string_view::npos || colon == 0) return false;
-  name = lowered(line.substr(0, colon));
-  line.remove_prefix(colon + 1);
-  while (!line.empty() && (line.front() == ' ' || line.front() == '\t')) line.remove_prefix(1);
-  value = std::string(line);
-  return true;
-}
-
-template <class Each>  // Each(name, value) for every line of <leaf><suffix>
-void eachLine(int dir, const std::string& leaf, const char* suffix, Each&& each) {
-  FILE* file = openRegular(dir, (leaf + suffix).c_str());
-  if (!file) return;
-  char text[1024];
-  std::string name, value;
-  while (fgets(text, sizeof text, file)) {
-    std::string_view line(text);
-    if (!line.empty() && line.back() == '\n') line.remove_suffix(1);
-    if (splitLine(line, name, value)) each(name, value);
-  }
-  fclose(file);
-}
-
-// A fixture's answer, as a server's would come: its status (<leaf>.status,
-// else 200; 401 when the request lacks a header <leaf>.require lists, by
-// name and exact value), then the headers <leaf>.headers lists, all handed
-// to `head` as a firmware hands them. Returns the status.
-int answer(int dir, const std::string& leaf, const Sent& sent, ResponseHead& head) {
+// A fixture's status: <leaf>.status, else 200; 401 when the request lacks a
+// header <leaf>.require lists ("Name: value" lines), by name (any case) and
+// exact value. `headers` are the request's, as the binding lays them out.
+int answer(int dir, const std::string& leaf, const char* headers) {
   int status = 200;
   if (FILE* file = openRegular(dir, (leaf + ".status").c_str())) {
     unsigned code;
     if (fscanf(file, "%3u", &code) == 1 && code >= 100 && code <= 599) status = static_cast<int>(code);
     fclose(file);
   }
-  eachLine(dir, leaf, ".require", [&](const std::string& name, const std::string& value) {
-    if (std::find(sent.begin(), sent.end(), std::make_pair(name, value)) == sent.end()) status = 401;
-  });
-  head.status(status);
-  eachLine(dir, leaf, ".headers", [&](const std::string& name, const std::string& value) {
-    head.header(name.c_str(), value.c_str());
-  });
+  FILE* file = openRegular(dir, (leaf + ".require").c_str());
+  if (!file) return status;
+  char text[1024];
+  while (fgets(text, sizeof text, file)) {
+    std::string_view line(text);
+    while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) line.remove_suffix(1);
+    const size_t colon = line.find(':');
+    if (colon == std::string_view::npos || colon == 0) continue;
+    const std::string_view name = line.substr(0, colon);
+    std::string_view value = line.substr(colon + 1);
+    while (!value.empty() && (value.front() == ' ' || value.front() == '\t')) value.remove_prefix(1);
+    bool sent = false;
+    for (const char* at = headers; *at && !sent;) {
+      const char* given = at + strlen(at) + 1;
+      sent = strlen(at) == name.size() && !strncasecmp(at, name.data(), name.size()) && value == given;
+      at = given + strlen(given) + 1;
+    }
+    if (!sent) status = 401;
+  }
+  fclose(file);
   return status;
 }
-
 
 struct Evp {
   EVP_PKEY_CTX* c = nullptr;
@@ -329,52 +306,6 @@ int DesktopServices::fsReadAt(const char* path, uint32_t offset, uint8_t* out, u
   return ok ? static_cast<int>(n) : DSN_ERR_IO;
 }
 
-// imagePixels' decode: the whole file, up to a size no cover comes near, then
-// the decoder.
-int DesktopServices::imageLoad(const char* path, uint32_t maxW, uint32_t maxH, uint8_t* out, uint32_t cap) {
-  constexpr uint32_t kFileMax = 64u << 20;
-  if (fsRoot_.empty()) return DSN_ERR_UNAVAILABLE;
-  if (!*path || path[strlen(path) - 1] == '/') return DSN_ERR_IO;
-  std::string leaf;
-  const Fd dir{openParent(fsRoot_, path, leaf)};
-  if (dir.value < 0) return DSN_ERR_IO;
-  FILE* file = openRegular(dir.value, leaf.c_str());
-  if (!file) return DSN_ERR_IO;
-  struct stat st;
-  if (fstat(fileno(file), &st) != 0 || st.st_size > kFileMax) {
-    fclose(file);
-    return DSN_ERR_FORMAT;
-  }
-  std::vector<uint8_t> data;
-  const int read = readBounded(file, data, static_cast<uint32_t>(st.st_size));
-  if (read < 0) return read == DSN_ERR_TOO_BIG ? DSN_ERR_IO : read;  // it grew as it was read
-  return decodeImage(data.data(), data.size(), maxW, maxH, out, cap);
-}
-
-int DesktopServices::imagePixels(const char* path, uint32_t maxW, uint32_t maxH, const uint8_t*& pixels) {
-  if (fsRoot_.empty()) return DSN_ERR_UNAVAILABLE;
-  std::string leaf;
-  const Fd dir{openParent(fsRoot_, path, leaf)};
-  struct stat st;
-  if (dir.value < 0 || !*path || fstatat(dir.value, leaf.c_str(), &st, 0) != 0) return DSN_ERR_IO;
-  const std::string key = std::string(path) + '\n' + std::to_string(maxW) + 'x' + std::to_string(maxH) + ' ' +
-                          std::to_string(st.st_dev) + ':' + std::to_string(st.st_ino) + ' ' +
-                          std::to_string(st.st_size) + ' ' + std::to_string(st.st_mtime);
-  if (pictureSize_ <= 0 || key != pictureKey_) {
-    picture_.assign((maxW + 7) / 8 * maxH, 0);
-    pictureKey_.clear();
-    pictureSize_ = imageLoad(path, maxW, maxH, picture_.data(), static_cast<uint32_t>(picture_.size()));
-    pictureDecodes++;
-    if (pictureSize_ <= 0) {
-      picture_.clear();
-      return pictureSize_;
-    }
-    pictureKey_ = key;
-  }
-  pixels = picture_.data();
-  return pictureSize_;
-}
-
 int DesktopServices::fsWrite(const char* path, const uint8_t* data, uint32_t n) {
   if (fsRoot_.empty()) return DSN_ERR_UNAVAILABLE;
   return replaceFile(fsRoot_, path, [&](FILE* file) {
@@ -432,20 +363,46 @@ int DesktopServices::fsAppDir(char* out, uint32_t cap) {
   return static_cast<int>(appDir_.size());
 }
 
-int DesktopServices::fsMakeDir(const char* path) {
-  if (fsRoot_.empty()) return DSN_ERR_UNAVAILABLE;
-  std::string leaf;
-  const Fd dir{openParent(fsRoot_, path, leaf)};
-  if (dir.value < 0 || leaf == ".") return DSN_ERR_IO;
-  if (mkdirat(dir.value, leaf.c_str(), 0755) == 0) return 0;
-  struct stat found {};
-  const bool folder = errno == EEXIST && fstatat(dir.value, leaf.c_str(), &found, AT_SYMLINK_NOFOLLOW) == 0 &&
-                      S_ISDIR(found.st_mode);
-  return folder ? 0 : DSN_ERR_IO;
-}
-
 int DesktopServices::keystore(const char* path, const uint8_t* key, uint32_t n, uint32_t) {
   return fsWrite((std::string(path) + ".key").c_str(), key, n);
+}
+
+// The source by the storage rules (openParent), read whole up to 16 MB; the
+// BMP replaces `dest` only when it is made, and an error removes `dest`, as
+// the firmware's converter does, which picks by the name: .jpg, .jpeg, .png,
+// or .bmp, copied as it is.
+int DesktopServices::imageConvert(const char* src, const char* dest, uint32_t height) {
+  if (fsRoot_.empty()) return DSN_ERR_UNAVAILABLE;
+  const std::string_view name(src);
+  const auto named = [&name](std::string_view ending) {
+    return name.size() > ending.size() && !strncasecmp(name.data() + name.size() - ending.size(), ending.data(),
+                                                        ending.size());
+  };
+  std::string leaf;
+  const Fd dir{openParent(fsRoot_, src, leaf)};
+  FILE* file = dir.value < 0 ? nullptr : openRegular(dir.value, leaf.c_str());
+  if (!file) return DSN_ERR_IO;
+  std::vector<uint8_t> data;
+  const int read = readBounded(file, data, 16u << 20);
+  if (read < 0) return read == DSN_ERR_TOO_BIG ? DSN_ERR_FORMAT : read;
+  std::vector<uint8_t> bmp;
+  int result = DSN_ERR_FORMAT;
+  if (named(".bmp")) bmp = std::move(data), result = 0;  // copied as it is, as the firmware does
+  else if (named(".jpg") || named(".jpeg") || named(".png"))
+    result = convertImage(data.data(), data.size(), named(".png"), height, bmp);
+  if (result == 0)
+    result = replaceFile(fsRoot_, dest, [&bmp](FILE* out) {
+      return fwrite(bmp.data(), 1, bmp.size(), out) == bmp.size() ? 0 : DSN_ERR_IO;
+    });
+  if (result < 0) fsDelete(dest);
+  return result;
+}
+
+void DesktopServices::makeAppFolder() {
+  if (fsRoot_.empty()) return;
+  std::string leaf;
+  const Fd dir{openParent(fsRoot_, appDir_, leaf)};
+  if (dir.value >= 0 && leaf != ".") mkdirat(dir.value, leaf.c_str(), 0755);  // EEXIST: it is there
 }
 
 bool DesktopServices::readHostData(std::string& error) {
@@ -669,15 +626,11 @@ int DesktopServices::accel(uint8_t* out) {
 // ---- async (synchronous on desktop) ----
 int DesktopServices::wifiConnectStart() { return 0; }  // desktop is always online
 
-int DesktopServices::netStart(const char* head, const uint8_t*, uint32_t, uint8_t* resp, uint32_t cap) {
-  // Fixture: first line "METHOD url"; map to <netRoot>/<host><path> + .status.
+int DesktopServices::netStart(const char* request, uint32_t, const uint8_t*, uint32_t, uint8_t* resp, uint32_t cap) {
+  // The fixture <netRoot>/<host><path>, and its .status.
   if (netRoot_.empty()) return DSN_ERR_UNAVAILABLE;
-  std::string_view line(head);
-  line = line.substr(0, line.find('\n'));
-  const size_t sp = line.find(' ');
-  if (sp == std::string_view::npos) return DSN_ERR_INVALID;
   std::string leaf;
-  const Fd dir{openParent(netRoot_, fixturePath(line.substr(sp + 1)), leaf)};
+  const Fd dir{openParent(netRoot_, fixturePath(request + strlen(request) + 1), leaf)};
   if (dir.value < 0) return DSN_ERR_IO;
   if (cap < 4) return DSN_ERR_TOO_BIG;
   FILE* file = openRegular(dir.value, leaf.c_str());
@@ -700,13 +653,25 @@ int DesktopServices::netStart(const char* head, const uint8_t*, uint32_t, uint8_
   return give(body.data(), body.size(), resp + 4, cap - 4);
 }
 
-int DesktopServices::fetchStart(const char* url, const char* dest) {
+int DesktopServices::fetchStart(const char* request, uint32_t, const char* dest) {
   if (netRoot_.empty() || fsRoot_.empty()) return DSN_ERR_UNAVAILABLE;
+  const char* url = request + 4;  // "GET\0URL\0", then the headers
   std::string leaf;
   const Fd dir{openParent(netRoot_, fixturePath(url), leaf)};
   if (dir.value < 0) return DSN_ERR_IO;
   FILE* input = openRegular(dir.value, leaf.c_str());
-  if (!input) return DSN_ERR_IO;
+  if (!input) return DSN_ERR_IO;  // no fixture: no answer at all
+  const int status = answer(dir.value, leaf, url + strlen(url) + 1);
+  if (status < 200 || status > 299) {
+    fclose(input);
+    return status == 401 || status == 403 ? DSN_ERR_DENIED : DSN_ERR_IO;
+  }
+  if (FILE* stall = openRegular(dir.value, (leaf + ".stall").c_str())) {
+    fclose(stall);
+    fclose(input);
+    stalled_ = true, cancelled_ = false;
+    return kPending;  // gone silent: Back stops it (poll), and nothing is kept
+  }
   const int result = replaceFile(fsRoot_, dest, [&](FILE* output) {
     uint8_t chunk[4096];
     size_t count;
@@ -719,93 +684,27 @@ int DesktopServices::fetchStart(const char* url, const char* dest) {
     const bool readOk = !ferror(input);
     const bool closeOk = fclose(input) == 0;
     input = nullptr;
-    return readOk && closeOk ? total : DSN_ERR_IO;
+    // An answer with no body is no download, as on a device: nothing is kept.
+    return readOk && closeOk && total > 0 ? total : DSN_ERR_IO;
   });
   if (input) fclose(input);
   return result;
 }
 
-// A download answers as a server would, from the fixture's .status, .require
-// and .headers, then its body comes in steps (poll()): the head, then a
-// quarter of the body at each, stopped for good at the byte count in
-// <leaf>.stall, as a server gone silent. Saved whole once it has all come,
-// only for a 2xx, as the firmware saves it. The method and body are not
-// checked.
-int DesktopServices::downloadStart(const Download& download, ResponseHead& response) {
-  if (netRoot_.empty() || fsRoot_.empty()) return DSN_ERR_UNAVAILABLE;
-  transfer_ = Transfer();
-  Sent sent;
-  download.eachHeader([&](const char* name, const char* value) { sent.emplace_back(lowered(name), value); });
-  std::string leaf;
-  const Fd dir{openParent(netRoot_, fixturePath(download.url), leaf)};
-  if (dir.value < 0) return DSN_ERR_IO;
-  FILE* input = openRegular(dir.value, leaf.c_str());
-  if (!input) return DSN_ERR_IO;  // no fixture: no answer at all
-  std::vector<uint8_t> body;
-  uint8_t chunk[4096];
-  size_t count;
-  while ((count = fread(chunk, 1, sizeof chunk, input)) > 0 && body.size() < INT_MAX)
-    body.insert(body.end(), chunk, chunk + count);
-  const bool readOk = !ferror(input) && body.size() < INT_MAX;
-  fclose(input);
-  if (!readOk) return DSN_ERR_IO;
-  const int status = answer(dir.value, leaf, sent, response);
-  if (status < 200 || status > 299) return DSN_ERR_IO;
-  Transfer& transfer = transfer_;
-  transfer.body = std::move(body);
-  transfer.stall = transfer.body.size();
-  if (FILE* file = openRegular(dir.value, (leaf + ".stall").c_str())) {
-    unsigned long long at;
-    if (fscanf(file, "%llu", &at) == 1 && at < transfer.stall) transfer.stall = static_cast<size_t>(at);
-    fclose(file);
-  }
-  // A chunked answer says no size, as a server's would.
-  eachLine(dir.value, leaf, ".headers", [&](const std::string& name, const std::string& value) {
-    if (name == "transfer-encoding" && lowered(value) == "chunked") transfer.sized = false;
-  });
-  transfer.dest = download.dest;
-  transfer.active = true;
-  return kPending;
-}
-
-// One step of the download in flight: the head (nothing saved yet), then a
-// quarter of the body, never past the stall; whole, it is saved.
 int DesktopServices::poll() {
-  Transfer& transfer = transfer_;
-  if (!transfer.active) return DSN_ERR_IO;
-  if (transfer.cancelled) {
-    transfer = Transfer();
-    return DSN_ERR_CANCELLED;  // nothing was written: no file, no .part
-  }
-  const size_t size = transfer.body.size();
-  if (transfer.steps < 5) transfer.steps++;
-  const size_t quarters = transfer.steps - 1;  // 0 at the head
-  transfer.received = std::min(size / 4 * quarters + (quarters == 4 ? size % 4 : 0), transfer.stall);
-  if (quarters < 4 || transfer.received < size) return kPending;
-  const int saved = replaceFile(fsRoot_, transfer.dest.c_str(), [&](FILE* output) {
-    return size == 0 || fwrite(transfer.body.data(), 1, size, output) == size ? static_cast<int>(size) : DSN_ERR_IO;
-  });
-  transfer = Transfer();
-  return saved;
+  if (!stalled_) return DSN_ERR_IO;
+  if (!cancelled_) return kPending;
+  stalled_ = cancelled_ = false;
+  return DSN_ERR_CANCELLED;
 }
 
-bool DesktopServices::downloadMoved(uint32_t& received, uint32_t& total) {
-  Transfer& transfer = transfer_;
-  if (!transfer.active || transfer.steps == 0 || transfer.received == transfer.reported) return false;
-  transfer.reported = transfer.received;
-  received = static_cast<uint32_t>(transfer.received);
-  total = transfer.sized ? static_cast<uint32_t>(transfer.body.size()) : 0;
-  return true;
+int DesktopServices::backButton(const freeink::ui::Rect& rect) {
+  back_ = rect;
+  return 0;
 }
 
-void DesktopServices::downloadCancel() {
-  if (transfer_.active) transfer_.cancelled = true;
-}
-
-bool DesktopServices::downloadStalled() const {
-  const Transfer& transfer = transfer_;
-  return transfer.active && !transfer.cancelled && transfer.steps > 0 && transfer.received >= transfer.stall &&
-         transfer.stall < transfer.body.size();
+bool DesktopServices::backTapped(int x, int y) const {
+  return !back_.empty() && back_.contains(x, y);
 }
 
 int DesktopServices::describe(const freeink::ui::Rect& rect, const uint8_t* report, uint32_t len) {
@@ -815,11 +714,7 @@ int DesktopServices::describe(const freeink::ui::Rect& rect, const uint8_t* repo
   return 0;
 }
 
-int DesktopServices::textInputStart(const char*, const char* initial, uint32_t initialLen, char* out, uint32_t cap) {
-  // The runner has no keyboard to fill: it says what the app offered, and the
-  // line read replaces it, as the reader would type over it. Scripted input
-  // (dsn's walks) has nobody to tell, so it stays quiet there.
-  if (initialLen && !input) fprintf(stderr, "text_input initial: %.*s\n", static_cast<int>(initialLen), initial);
+int DesktopServices::textInputStart(const char*, char* out, uint32_t cap) {
   if (input ? !input->line(out, cap) : !fgets(out, static_cast<int>(cap), stdin)) return -1; // cancelled (EOF)
   size_t n = strlen(out);
   if (n && out[n - 1] == '\n') out[--n] = '\0';

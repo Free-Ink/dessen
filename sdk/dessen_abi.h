@@ -18,11 +18,16 @@
 
 // Calls: number in a7, arguments in a0..a6, result in a0.
 
-// The exit code of an app that panicked: dsn_panic() ends it with this, and
-// the Rust SDK's panic handler calls it. dsn_panic's host keeps the first
-// DSN_PANIC_TEXT_MAX bytes of the text: room for a message and its place.
+// The exit code of an app that panicked. The SDK's panic handler (C:
+// dsn_panic in dessen.h) writes why to crash_report.txt in the app's own folder
+// (fs_app_dir), makes the desktop call panic (6: the runner keeps the first
+// DSN_PANIC_TEXT_MAX bytes and says them), then exits with it.
 #define DSN_EXIT_PANIC 112
 #define DSN_PANIC_TEXT_MAX 256
+// The exit code of an app the board cannot drive: dsn_require's (C) and
+// app::require's (Rust), and the desktop runner's when a manifest's
+// "requires" asks for what the board lacks.
+#define DSN_EXIT_NEEDS 103
 
 #define DSN_WHITE 0
 #define DSN_BLACK 1
@@ -64,9 +69,9 @@ typedef struct {
   uint16_t min_touch;               // smallest comfortable tap target, in pixels
   uint8_t has_touch, has_buttons;
   uint8_t orientation;              // 0 portrait, 1 landscape cw, 2 inverted, 3 landscape ccw
-  // 1: the board has PSRAM, for an app that adapts to it (one that cannot run
-  // without it says `"requires": ["psram"]` instead). Once a spare byte, so a
-  // host from before it answers 0.
+  // 1: the board has PSRAM, for an app that adapts to it, or that cannot run
+  // without it and says so at start. Once a spare byte, so a host from before
+  // it answers 0.
   uint8_t has_psram;
   // Height of the band along the bottom of the drawable area where the host
   // draws button hints (dsn_button_hints), in pixels. 0: this device shows
@@ -80,8 +85,8 @@ typedef struct {
 // An empty or missing line means no hint for that action.
 #define DSN_HINT_LABEL_MAX 32  // bytes per label
 
-// dsn_describe(): what an app drew in a rectangle, for tests (the firmware
-// ignores it). One report, lines split by '\n': a kind (a word: a-z 0-9 - _),
+// dsn_describe(): what an app drew in a rectangle, for tests (a desktop call:
+// the firmware has none). One report, lines split by '\n': a kind (a word: a-z 0-9 - _),
 // a label (may be empty or left out), then key=value properties, e.g.
 // "button\nNew Shelf\nstyle=prominent". Printable text only.
 #define DSN_DESCRIBE_MAX 512      // bytes in a whole report
@@ -102,9 +107,6 @@ typedef struct {
 #define DSN_EV_SWIPE_DOWN 8
 #define DSN_EV_SWIPE_LEFT 9
 #define DSN_EV_SWIPE_RIGHT 10
-// The background download (download_start) moved or ended: read
-// download_status. No coordinates. At most one waits at a time.
-#define DSN_EV_DOWNLOAD 11
 // On PREV/NEXT: the key was Left or Right rather than Up or Down. Apps that
 // read only DSN_EV_TYPE see the same PREV/NEXT either way.
 #define DSN_EV_SIDEWAYS 0x100u
@@ -122,20 +124,9 @@ typedef struct {
 #define DSN_ERR_IO          (-2)  // storage or transport failure
 #define DSN_ERR_TOO_BIG     (-3)  // did not fit the app's buffer (nothing written)
 #define DSN_ERR_UNAVAILABLE (-4)  // host has no such service / board lacks the part
-#define DSN_ERR_DENIED      (-5)  // refused by host policy
-#define DSN_ERR_FORMAT      (-6)  // data the host cannot read (unknown, damaged or too large image)
-#define DSN_ERR_NO_MEMORY   (-7)  // the host had no working memory for it just now
-#define DSN_ERR_CANCELLED   (-8)  // a download stopped (Back, leaving the app, download_cancel); nothing was kept
-#define DSN_PENDING         (-9)  // download_status: still running. Not an error
-#define DSN_ERR_BUSY        (-10) // refused: a background download is running
-
-// fs_folder() kind: where an app keeps what it saves. The host makes them.
-#define DSN_FOLDER_CONFIG 0  // settings and saved data: /.config/<app>
-#define DSN_FOLDER_CACHE  1  // what can be fetched again: /.config/<app>/cache
-
-// http_response_head(): the most it writes, the status line included. Lines
-// past it are left out, so a buffer this size always takes the whole head.
-#define DSN_RESPONSE_HEAD_MAX 2048
+#define DSN_ERR_DENIED      (-5)  // refused by host policy, or by the server (fetch_to_sd: a 401 or 403)
+#define DSN_ERR_CANCELLED   (-6)  // the reader stopped it (fetch_to_sd: Back or Home); nothing was kept
+#define DSN_ERR_FORMAT      (-7)  // data the host cannot read (image_convert: not a JPEG or PNG it decodes)
 
 // hash() / rsa_sign() algorithm
 #define DSN_HASH_SHA1   1
@@ -152,14 +143,6 @@ typedef struct {
 
 // rsa_sign() flags (OR into the algo byte)
 #define DSN_SIGN_NODIGESTINFO 0x80  // sign the bare digest, no DigestInfo prefix
-
-// image_draw(): the box is 1 to DSN_IMAGE_BOX_MAX pixels each way. The result
-// packs the picture's size as dsn_screen does: width << 16 | height.
-#define DSN_IMAGE_BOX_MAX 2048
-// image_draw() flags: where the picture sits in its box (top-left without),
-// and whether its white pixels are painted (without) or left as they were.
-#define DSN_IMAGE_CENTER 1
-#define DSN_IMAGE_TRANSPARENT 2
 
 // Book paths contain up to a 255-byte folder, a slash and a 255-byte filename.
 #define DSN_BOOK_PATH_MAX 511

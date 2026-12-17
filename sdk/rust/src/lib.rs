@@ -13,7 +13,13 @@
 //!   (about 300 bytes for the three, not 1.6 KB; only where cargo links the
 //!   app: the Makefile's gcc-linked staticlib apps keep compiler_builtins');
 //! - with the `heap` feature, an **allocator** over a static array, for apps
-//!   that use `alloc` (see [`heap!`]).
+//!   that use `alloc` (see [`heap!`]);
+//! - the **app-side layer**, plain Rust over the calls: [`http::Request`]
+//!   (requests and downloads), [`files::config`] and [`files::cache`] (paths in
+//!   the app's own folder, a [`files::Path`]), `files::Cache` (a bounded
+//!   cache of files there), `image::draw` (a 1-bit BMP from
+//!   the card, in strips), `app::require` and `app::has` (what the board must have, or has) and the
+//!   [`Error`] they return.
 //!
 //! An app names its entry point with [`main!`], and needs no `unsafe` at all:
 //!
@@ -61,17 +67,25 @@ mod abi {
 pub use abi::*;
 
 #[cfg(all(feature = "rt", target_arch = "riscv32"))]
-mod rt;
-#[cfg(all(feature = "rt", target_arch = "riscv32"))]
-pub use rt::PANIC_EXIT_CODE;
-#[cfg(all(feature = "rt", target_arch = "riscv32"))]
 mod mem;
+#[cfg(all(feature = "rt", target_arch = "riscv32"))]
+mod rt;
 
 #[cfg(feature = "heap")]
 pub mod heap;
 
 mod cell;
 pub use cell::ConstStaticCell;
+
+// The app-side layer: requests, the app's own files, pictures and what the
+// board must have, built only on the calls above, so they cost an app only what it uses.
+mod error;
+pub use error::Error;
+#[cfg(target_arch = "riscv32")]
+pub mod app;
+pub mod files;
+pub mod http;
+pub mod image;
 
 /// The event type: one of the `DSN_EV_*` constants (`DSN_EV_TYPE` in C).
 pub const fn ev_type(event: u32) -> i32 {

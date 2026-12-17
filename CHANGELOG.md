@@ -4,142 +4,165 @@ What changed in dessen, newest first.
 
 ## Unreleased
 
-- The firmware never draws over an app while a transfer runs. A background
-  download for a long transfer: `dsn_download_start(request, body, dest)`
-  (call 60) takes `dsn_http_request_to_sd`'s request, body and `dest`, with
-  the same checks, and returns at once; the app runs on and takes input as
-  usual. The new event `DSN_EV_DOWNLOAD` (11) says it moved or ended (at
-  most one waits; about once a second on a device, a step per quarter on the
-  desktop), `dsn_download_status(progress)` (call 61) writes `{u32 received,
-  u32 total}` (total 0: no size given) and returns the new `DSN_PENDING`
-  (-9) while it runs, then its end, kept until the next start, and
-  `dsn_download_cancel()` (call 62) stops it and returns its end. One runs at
-  a time: while it does, every other async call and `dsn_http_response_head`
-  are refused with the new `DSN_ERR_BUSY` (-10); its POST body (at most 1024
-  bytes, else `DSN_ERR_TOO_BIG`) is copied by the binding. `exit`, a panic,
-  a fault and every `open_*` cancel it first. A host steps the app while
-  `FreeInkHost::downloadRunning()`, and lends the progress through the new
-  `Services::downloadMoved` and the stop through `Services::downloadCancel`;
-  `downloadStart` and `poll` are unchanged. `dsn_fetch_to_sd` and
-  `dsn_http_request_to_sd` still block, with no screen of the host's: an app
-  puts up its own popup first, and Back, Home and sleep stop them
-  (`DSN_ERR_CANCELLED`). The desktop runner's downloads now come in steps (the
-  head, then a quarter at each), a fixture's `.stall` (a byte count) stops
-  one there as a server gone silent, and a `Transfer-Encoding: chunked` in
-  its `.headers` gives no size; a stalled blocking download stops the runner
-  on the app's own frame, and `b` stops it. `apps/downloadtest.c` and
-  `apps/asynctest.c` check it in `make test`. Firmware and apps are rebuilt
-  together; `DSN_API_VERSION` stays 1.
-- `dsn_fs_folder(kind, sub, path)` (call 55): the app's own folders,
-  `/.config/<app>` (`DSN_FOLDER_CONFIG`) and `/.config/<app>/cache`
-  (`DSN_FOLDER_CACHE`), with an optional relative `sub` under them. The
-  binding builds the path from the last part of `fsAppDir` and makes every
-  missing level through the new `Services::fsMakeDir` (one folder, its parent
-  there), so an app never makes them itself. Firmware and apps are rebuilt
-  together; `DSN_API_VERSION` stays 1. `captest` checks it on the desktop.
-- `DownloadPort::poll()`, called every few milliseconds while `runDownload`
-  waits on the server, before it reads the cancel flag. `progress()` falls
-  silent while a server sends nothing, so a firmware that reads its input
-  only there missed a tap made while the server was silent. The
-  default does nothing, so a port that does not override it is unchanged.
-- `dsn_text_input_with(prompt, initial, out)` (call 41) opens the firmware's
-  keyboard on text to edit, the first `min(initial_len, out_len)` bytes of
-  `initial`, so an editor offers the value it is changing. `dsn_text_input`
-  (call 40) is unchanged, and `DSN_API_VERSION` stays 1: the call is new, so
-  an app built before it runs as it did. `Services::textInputStart` takes the
-  starting text (`initial`, `initialLen`, already cut to the answer's room;
-  empty for call 40); typing by hand, the desktop runner prints it on stderr.
+- Rust: `app::has(Need)`, whether the board has a touch panel, keys or
+  PSRAM, for an app that adapts rather than refuses (`require` is built on
+  it). Zig: `DeviceInfo` and `device_info()`, `dsn_device_info` as C has it,
+  so every language reads `has_psram`.
+- Rust: `PANIC_EXIT_CODE` is gone; a panic exits with `DSN_EXIT_PANIC`
+  (112), the constant every language has.
+- The Back that stops a blocking call (`fetch_to_sd`) is the app's too: after
+  `DSN_ERR_CANCELLED`, the app's next wait gets it as `DSN_EV_BACK`, so it
+  does what Back does on its screen (CrossPoint and the desktop runner).
+  What the app refreshes before then is held off the panel, so the screen
+  the Back leads to is shown with one refresh (the runner's trace marks it
+  `# held`, and `# unheld` when the Back drew nothing and it is shown).
+  An answer with no body is `DSN_ERR_IO` on the desktop too, as on a device,
+  and keeps no file. The C cache keeps a key's last entry from an index that
+  holds it twice, as the Rust one does (1,020 B of app code, from 1,148).
+  `Session::backButton()`: the rect the app gave `back_button`, for dsn's
+  walks.
+- A bounded cache in the app-side layer: at most `slots` files (1 to 64),
+  the least recently used one reused when it is full. C (`sdk/dessen.h`):
+  `dsn_cache_get` / `_put` / `_remove(name, slots, key, out, cap)`, the
+  path's length, 0 for a miss, or a `DSN_ERR_*`; Rust:
+  `files::Cache::new(name, slots)` and `.get(key)` (`Option<Path>`),
+  `.put(key)` (`Result<Path, Error>`), `.remove(key)`. The files are named by
+  slot, `cache-<name>-<n>`, so the folder never holds more and nothing is
+  listed; an index, `cache-<name>.index` (a format byte, then the keys'
+  32-bit FNV-1a hashes and slots, least recently used first), orders them. A
+  missing or damaged index is an empty cache, a slot file gone is a miss,
+  fewer slots drop the keys past them with their files. No heap: 321 bytes
+  of index on the stack of each call. `captest` and `layer_rs` check it.
+- `apps/picture`, for trying `image_convert` on a reader: it converts a
+  cover-sized JPEG and PNG and a large JPEG from its own folder, draws each,
+  and says how long the conversion took. `make sd` now copies an app's own
+  files (`apps/<name>/`) into its folder on the card.
+- Two calls, for an app that shows a server's pictures or draws its own
+  bar. `dsn_back_button(x, y, w, h)` (29) tells the host where the app's
+  back arrow is: a tap there is Back (`DSN_EV_BACK`), also while a
+  `dsn_fetch_to_sd` keeps the app parked, so it stops the download. The
+  rect is cut to the safe area as a draw is; a width of 0, or nothing left
+  on the screen, clears it, and so does the app's end (CrossPoint:
+  `HeaderBackTapTarget`; the desktop runner maps a tap inside it to `b`).
+  `dsn_image_convert(src, dest, height)` (55) makes a JPEG or PNG a 1-bit
+  BMP through the converter the host already has for its own book covers:
+  `height` 2 to 2,048, covering a box 0.6
+  of that wide; a `.bmp` is copied. It blocks; `DSN_ERR_IO` with no source,
+  `DSN_ERR_FORMAT` (-7, back) for what it cannot read, nothing kept on an
+  error. The desktop decodes with stb_image (`host/Image.*`,
+  `host/stb_image.h`, desktop only; `docs/renderer-differences.md`). Both
+  cost an X3 (ESP32-C3) firmware 482 B of flash and no RAM.
+- `dsn_image_draw(bmp_path, x, y)` (C) and `dessen::image::draw(path, x, y)`
+  (Rust), app-side: a 1-bit BMP drawn in strips through `dsn_fs_read_at` and
+  `dsn_bitmap`, on a 512-byte stack buffer (911 B / 1,244 B of rv32im code).
+  `apps/imagetest.c` checks the conversion and the pixels; `drawtest`,
+  `nettest` and `layer_rs` check the rest.
+- Names: a panic's text is kept in `crash_report.txt`; `DSN_EXIT_NEEDS`
+  (103) is what `dsn_require`, `app::require` and the runner end with;
+  Rust's `files::Path` (was `AppPath`), `impl From<i32> for Error` (was
+  `Error::from_code`) and `Error::Format`. The desktop runner makes the app's
+  folder (`/app`) under the storage root.
+- The app-side layer: what the removed calls did, as SDK code over the
+  PR's calls, so it costs the firmware nothing and an app only what it
+  uses. C (`sdk/dessen.h`): `dsn_request_get` / `_post` / `_header` /
+  `_send` / `_save`, `dsn_config_path` / `dsn_cache_path`,
+  `dsn_require(DSN_NEED_*)`, and `dsn_panic(text, len)`, which now writes
+  `crash_report.txt` and exits 112 on a device too (`tools/gen_api.py` leaves its
+  wrapper to `dessen.h`). Rust (the `dessen` crate): `http::Request`
+  (`get`, `post`, `header`, `body`, `send`, `save_to`), `http::Response`,
+  `files::config` / `files::cache`, `app::require(Need::*)` and
+  `dessen::Error`. `readstats` uses it (1.3 KB less stack on its import),
+  linking the crate (`build/rust-lib`); `nettest`, `captest` and
+  `sdk/rust/examples/layer_rs.rs` check it in `make test`.
+- Smaller in the firmware. On an ESP32-C3 (`make size`) the VM is about
+  1.3 KB and the binding about 8.1 KB; in a CrossPoint build the whole of
+  dessen is about 19.6 KB less flash than before this list's calls were cut,
+  and about 0.8 KB less than the call set it went back to. Firmware and apps
+  are rebuilt together; `DSN_API_VERSION` stays 1.
+- The call set is the PR's again: `dsn_image_draw` (29),
+  `dsn_text_input_with` (41), `dsn_fs_folder` (55),
+  `dsn_http_request_to_sd` (58), `dsn_http_response_head` (59) and
+  `dsn_download_start` / `_status` / `_cancel` (60–62) are gone, with
+  `DSN_EV_DOWNLOAD`, `DSN_PENDING`, `DSN_ERR_BUSY`, `DSN_ERR_FORMAT`,
+  `DSN_ERR_NO_MEMORY`, `DSN_FOLDER_*`, `DSN_IMAGE_CENTER` / `_TRANSPARENT` /
+  `_BOX_MAX`, `DSN_RESPONSE_HEAD_MAX`,
+  `freeink/DessenDownload.*`, `host/Image.*` and `host/stb_image.h`.
+  (Of these, numbers 29 and 55 now hold `dsn_back_button` and
+  `dsn_image_convert`; `DSN_ERR_FORMAT`, `host/Image.*` and `host/stb_image.h`
+  came back with the latter, and `dsn_image_draw` is now an app-side helper;
+  see above.) `DSN_ERR_CANCELLED` is now -6. The firmware no longer checks a manifest's
+  `requires`; the desktop runner still does (exit 103).
+- Desktop calls. A line in `abi/freeink.api` marked `[desktop]` is compiled
+  only with `DESSEN_DESKTOP`: a firmware's dispatch has no case and no code
+  for it and answers -1, as for any unknown call. `dsn_describe` (28) and
+  `dsn_panic` (6) are desktop calls; the runner, its host test and dsn build
+  with `-DDESSEN_DESKTOP` (`host/DesktopServices` requires it).
+- A panicking app says why. `dsn_panic(text)` ends the app on the desktop
+  with `DSN_EXIT_PANIC` (112) and its text (the first `DSN_PANIC_TEXT_MAX`,
+  256, bytes, printable): the runner prints `app panicked: <text>`
+  (`Session::error()`, so dsn shows it too). The Rust SDK's panic handler
+  writes the text to `crash_report.txt` in the app's folder (`dsn_fs_app_dir`),
+  where a device keeps it, then calls `dsn_panic`, then exits 112. By
+  default the text is only the size of an allocation `heap!` could not make
+  (`out of memory: 1024 bytes`); `--cfg dessen_panic_message` (and a debug
+  build) adds the message and where, at the cost of `core::fmt`.
+  `sdk/rust/examples/panic_rs.rs` checks both builds and the file in
+  `make test`.
+- `dsn_fetch_to_sd(request, dest)` takes a request, the text
+  `dsn_net_request` takes (`"GET <url>"`, then `Name: value` header lines),
+  so a download carries headers such as `Authorization`; it takes a GET
+  only. The binding checks the text once, for both calls (a known method, a
+  printable URL, token names, printable values, at most 1,024 bytes; `Host`,
+  `Connection`, `Content-Length` and `Transfer-Encoding` refused), and hands
+  the host one laid-out form, `"METHOD\0URL\0name\0value\0...\0"`, with its
+  length: `Services::netStart(request, len, body, bodyLen, resp, cap)` and
+  `Services::fetchStart(request, len, dest)`. A 401 or 403 is
+  `DSN_ERR_DENIED`; Back, Home and leaving the app cancel it
+  (`DSN_ERR_CANCELLED`, no file kept). It still blocks, with no screen of the
+  host's: an app puts up its own popup first. On the desktop a fixture's
+  `.require` lists the headers it must carry (else 401), `.status` its
+  status, and `.stall` stops it until `b` cancels it. `apps/nettest.c`
+  checks it in `make test`.
+- Drawing goes through the FreeInk SDK's own primitives again, under a clip:
+  each step draws inside a clip of the safe area (and the app's
+  `dsn_set_clip`), so the renderer cuts a shape across the edge from the
+  whole shape. A rect is cut 1,024 px outside the safe area, a line or
+  triangle point more than 8,192 px out draws nothing, and a bitmap reaching
+  past 1,024 px is refused, so no SDK loop walks a 32767-wide shape. On a
+  target that cannot clip, a shape across the edge is left out and a bitmap
+  across it refused. `clear` still wipes the whole panel. The binding's own
+  fill, round, stroke, line and triangle geometry is gone, and with it the
+  light-grey hairline fix (see `docs/renderer-differences.md`).
+- The dispatch is table-driven: one table says which arguments are pointers
+  or strings, checked once before the `switch`.
+- The VM is RV32IM by default (`DVM_RVC=0`); `-DDVM_RVC=1` adds the
+  compressed (RV32C) instructions through a table-driven expander, each
+  16-bit instruction expanded to the 32-bit one it stands for; reserved,
+  F/D and `c.ebreak` encodings trap as illegal instructions.
+  `vm/test_rvc.c` checks the expander against GNU as and against the old
+  switch over all 65,536 halfwords.
+- Apps build as rv32im by default (`MARCH ?= rv32im`, the Rust SDK's docs on
+  `riscv32im-unknown-none-elf`, `zig build -Dcompressed=true` for rv32imc).
+  `make test` runs the whole suite twice, rv32im on the default VM and
+  rv32imc on a `DVM_RVC=1` VM (`build/dessen-rvc`), and checks that the
+  default VM refuses an rv32imc app; so does CI. `make size` shows both VMs.
+- The image header's `api_version` word has `DSN_IMAGE_RVC` (bit 31) set
+  when the app uses compressed instructions: `crt0.S` sets it from
+  `__riscv_compressed`, the Rust SDK from `target_feature = "c"`. A VM
+  without RVC refuses such an image at load, and so does firmware with a VM
+  from before RV32C (it reads the word as an unknown API version).
+- `dvm_load` says why it refuses an image: it returns `DVM_LOAD_OK` (0),
+  `DVM_LOAD_INVALID`, `DVM_LOAD_VERSION` or `DVM_LOAD_RVC`, and leaves the
+  VM and its memory untouched when it refuses; the desktop runner names it.
 - `dsn_device_info.has_psram`, in the struct's spare byte: 1 when the board
   has PSRAM, so an app that runs everywhere switches PSRAM-only features on
   as it runs. The size is unchanged, and a host from before it answers 0. A
-  host sets it with `FreeInkHost::setPsram`, from the same answer it checks a
-  manifest's `"requires": ["psram"]` against; the desktop runner's comes from
-  `DESSEN_PSRAM`, which `make test` now covers with an exit of 103.
+  host sets it with `FreeInkHost::setPsram`; the desktop runner's comes from
+  `DESSEN_PSRAM`, which `make test` covers with a manifest's
+  `"requires": ["psram"]` and an exit of 103.
 - `DSN_EV_HELD` (`0x200`), set on a `DSN_EV_CONFIRM` whose key was held past
   the firmware's long press, so an app offers a second action from keys as a
   `DSN_EV_LONG_PRESS` offers it from a finger. `DSN_EV_TYPE` is unchanged,
   so an app that ignores the flag sees a plain Confirm. A firmware marks it
   with `FreeInkHost::markHeld()` before the step, as it marks a sideways key;
   the desktop runner reads `C` as a held Confirm.
-- HTTP headers both ways. `dsn_http_request_to_sd(request, body, dest)`
-  (call 58) takes `dsn_net_request`'s request text, `GET` or `POST`, with
-  its headers, and saves the answer's body at `dest` as `dsn_fetch_to_sd`
-  saves it (whole or not at all),
-  so a book behind a login fits on the card. The binding checks the text by
-  `net_request`'s rules and hands the host its parts in a `Download`,
-  through the new `Services::downloadStart`, beside `fetchStart`, which
-  `dsn_fetch_to_sd` still uses unchanged, so a firmware's fetch stays as it
-  is. A 401 or 403 is `DSN_ERR_DENIED`, decided by the binding from the
-  answer's status. `dsn_http_response_head(out)` (call 59) gives the last
-  download's status and headers, `"<status>\r\n"` then `"name: value\r\n"`
-  lines, names lowercased, up to the new `DSN_RESPONSE_HEAD_MAX` (2048);
-  after a `dsn_net_request` or a `dsn_fetch_to_sd` it is
-  `DSN_ERR_UNAVAILABLE` (both are unchanged). A host hands the answer to a
-  `ResponseHead`, the binding's, which owns the text (made at an app's first
-  download, so an app that never asks pays nothing).
-- `dessen::runDownload` (`freeink/DessenDownload.h`): the download itself,
-  for any FreeInk firmware, over the FreeInk SDK's SecureNet
-  (`fetchResumable`, `SecureHttpClient`): a GET resumed with Range requests,
-  a POST in one attempt, the body staged in `<dest>.part` and put in place
-  only when whole, the app's headers kept to the URL it named, its
-  `User-Agent` replacing the firmware's, and the answer handed to the
-  `ResponseHead`. A firmware lends a `DownloadPort`: its storage, a hook
-  around the transfer, its User-Agent, timeout and trust, and its download
-  screen through `progress`; it calls `runDownload` from `downloadStart`'s
-  work. Built only where SecureNet is (`library.json` lists it); `make
-  test` runs it over SecureNet's own scripted transport
-  (`freeink/test_download.cpp`). The desktop answers from a fixture's
-  `.headers` and `.require` files; `apps/nettest.c` and `apps/asynctest.c`
-  check the calls in `make test`.
-- `dsn_image_draw(path, x, y, max_w, max_h, flags)` (call 29): a JPEG or PNG from the card (up to 2048 x 3072), decoded
-  in the host's memory, fitted to the box keeping its shape, dithered to 1
-  bit and drawn straight into the frame, at the box's top-left or centred in
-  it (`DSN_IMAGE_CENTER`), its white painted white (`DSN_IMAGE_TRANSPARENT`:
-  only its ink), cut as a `dsn_bitmap` is. The pixels never enter the app's
-  memory. It returns `w << 16 | h`, 0 for a box nothing of which shows
-  (nothing read), or `DSN_ERR_IO`, the new `DSN_ERR_FORMAT` (-6),
-  `DSN_ERR_NO_MEMORY` (-7) or `DSN_ERR_INVALID`; `DSN_IMAGE_BOX_MAX` (2048)
-  bounds the box. `Services` gains `imagePixels`; a host keeps the last
-  picture for the same path, box and file. The desktop decodes with
-  stb_image v2.34 (MIT or public domain, `host/stb_image.h`) in
-  `host/Image.cpp`, then scales and dithers as the firmware's converters do,
-  so screen tests show a device's picture; dsn compiles `host/Image.cpp` too.
-  `apps/imagedraw.c` checks it in `make test`, and test_freeink the pixels.
-- `dsn_fetch_to_sd` can be cancelled by the reader (Back, or leaving the
-  app). A cancelled download returns the new `DSN_ERR_CANCELLED` (-8) and
-  keeps no file.
-- A panicking app says why. `dsn_panic(text)` (call 6) ends the app with the
-  new `DSN_EXIT_PANIC` (112) and leaves the host its text: the binding keeps
-  the first `DSN_PANIC_TEXT_MAX` (256) bytes, printable and never cut inside
-  a UTF-8 character, as `FreeInkHost::panicMessage()`; the runner prints
-  `app panicked: <text>` on stderr (`Session::error()`, so dsn shows it
-  too), the firmware logs it. The Rust SDK's panic handler calls it. By
-  default it reports only the size of an allocation `heap!` could not make
-  (`out of memory: 1024 bytes`), about 290 bytes in an app that can panic
-  and none in one that cannot; `--cfg dessen_panic_message` (and a debug
-  build) adds the message and where, `<message> at <file>:<line>:<column>`,
-  at the cost of `core::fmt` and every panic's location (about 7 KB in a
-  large app). `PANIC_EXIT_CODE` is `DSN_EXIT_PANIC`, still 112.
-  `sdk/rust/examples/panic_rs.rs` checks both builds in `make test`.
-- The binding is about 16.9 KB on an ESP32-C3 (`make size`; 14.2 KB before
-  these calls, 14.9 KB before the HTTP headers).
-- The VM decodes the compressed (RV32C) instructions: it runs rv32imc and
-  rv32im apps alike. Each 16-bit instruction is expanded to the 32-bit one it
-  stands for and runs through the same execute path; reserved, F/D and
-  `c.ebreak` encodings trap as illegal instructions. The VM is about 2.4 KB on
-  an ESP32-C3 (1.4 KB before). An embedder builds it with `-DDVM_RVC=0` for
-  the RV32IM-only VM: `dvm_run` is then the same code as before, byte for
-  byte.
-- Apps build as rv32imc by default (`MARCH ?= rv32imc` in the Makefile, the
-  Rust SDK's docs and examples on `riscv32imc-unknown-none-elf`,
-  `zig build -Dcompressed=false` for rv32im): about a quarter smaller.
-  `make test` runs the whole suite twice, rv32imc into `build/` and rv32im
-  into `build/rv32im/`, and so does CI; `make size` shows both VMs.
-- The image header's `api_version` word has `DSN_IMAGE_RVC` (bit 31) set
-  when the app uses compressed instructions: `crt0.S` sets it from
-  `__riscv_compressed`, the Rust SDK from `target_feature = "c"`. A VM built
-  with `DVM_RVC=0` refuses such an image at load, and so does firmware with a
-  VM from before RV32C (it reads the word as an unknown API version):
-  rebuild the firmware and the apps together. `DSN_API_VERSION` is unchanged.
-- `dvm_check` says why `dvm_load` refuses an image (`DVM_LOAD_INVALID`,
-  `DVM_LOAD_VERSION`, `DVM_LOAD_RVC`), and the desktop runner names it.

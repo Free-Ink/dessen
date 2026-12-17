@@ -21,14 +21,13 @@ pub const DSN_SYS_BITMAP: usize = 25;
 pub const DSN_SYS_SET_CLIP: usize = 26;
 pub const DSN_SYS_BUTTON_HINTS: usize = 27;
 pub const DSN_SYS_DESCRIBE: usize = 28;
-pub const DSN_SYS_IMAGE_DRAW: usize = 29;
+pub const DSN_SYS_BACK_BUTTON: usize = 29;
 pub const DSN_SYS_TIME: usize = 32;
 pub const DSN_SYS_DEVICE_ID: usize = 33;
 pub const DSN_SYS_CLOCK: usize = 35;
 pub const DSN_SYS_RANDOM_BYTES: usize = 34;
 pub const DSN_SYS_LOCALE: usize = 36;
 pub const DSN_SYS_TEXT_INPUT: usize = 40;
-pub const DSN_SYS_TEXT_INPUT_WITH: usize = 41;
 pub const DSN_SYS_FS_LIST: usize = 48;
 pub const DSN_SYS_FS_READ: usize = 49;
 pub const DSN_SYS_FS_WRITE: usize = 50;
@@ -36,14 +35,9 @@ pub const DSN_SYS_FS_DELETE: usize = 51;
 pub const DSN_SYS_FS_APP_DIR: usize = 52;
 pub const DSN_SYS_KEYSTORE: usize = 53;
 pub const DSN_SYS_FS_READ_AT: usize = 54;
-pub const DSN_SYS_FS_FOLDER: usize = 55;
+pub const DSN_SYS_IMAGE_CONVERT: usize = 55;
 pub const DSN_SYS_NET_REQUEST: usize = 56;
 pub const DSN_SYS_FETCH_TO_SD: usize = 57;
-pub const DSN_SYS_HTTP_REQUEST_TO_SD: usize = 58;
-pub const DSN_SYS_HTTP_RESPONSE_HEAD: usize = 59;
-pub const DSN_SYS_DOWNLOAD_START: usize = 60;
-pub const DSN_SYS_DOWNLOAD_STATUS: usize = 61;
-pub const DSN_SYS_DOWNLOAD_CANCEL: usize = 62;
 pub const DSN_SYS_HASH: usize = 64;
 pub const DSN_SYS_AES_CBC: usize = 65;
 pub const DSN_SYS_RSA_KEYGEN: usize = 66;
@@ -234,7 +228,7 @@ pub fn dsn_button_hints(labels: &[u8]) -> i32 { unsafe { dsn_call2(DSN_SYS_BUTTO
 #[inline]
 pub fn dsn_describe(x: i32, y: i32, w: i32, h: i32, report: &[u8]) -> i32 { unsafe { dsn_call4(DSN_SYS_DESCRIBE, ((x as u32 & 0xffff) | ((y as u32 & 0xffff) << 16)) as usize, ((w as u32 & 0xffff) | ((h as u32 & 0xffff) << 16)) as usize, report.as_ptr() as usize, report.len()) } }
 #[inline]
-pub fn dsn_image_draw(path: &[u8], x: i32, y: i32, max_w: i32, max_h: i32, flags: i32) -> i32 { unsafe { dsn_call5(DSN_SYS_IMAGE_DRAW, path.as_ptr() as usize, path.len(), ((x as u32 & 0xffff) | ((y as u32 & 0xffff) << 16)) as usize, ((max_w as u32 & 0xffff) | ((max_h as u32 & 0xffff) << 16)) as usize, ((flags as u32 & 0xff)) as usize) } }
+pub fn dsn_back_button(x: i32, y: i32, w: i32, h: i32) -> i32 { unsafe { dsn_call2(DSN_SYS_BACK_BUTTON, ((x as u32 & 0xffff) | ((y as u32 & 0xffff) << 16)) as usize, ((w as u32 & 0xffff) | ((h as u32 & 0xffff) << 16)) as usize) } }
 #[inline]
 pub fn dsn_time() -> u32 { unsafe { dsn_call0(DSN_SYS_TIME) as u32 } }
 #[inline]
@@ -247,8 +241,6 @@ pub fn dsn_random_bytes(buf: &mut [u8]) -> i32 { unsafe { dsn_call2(DSN_SYS_RAND
 pub fn dsn_locale(code: &mut [u8]) -> i32 { unsafe { dsn_call2(DSN_SYS_LOCALE, code.as_mut_ptr() as usize, code.len()) } }
 #[inline]
 pub fn dsn_text_input(prompt: &[u8], text: &mut [u8]) -> i32 { unsafe { dsn_call4(DSN_SYS_TEXT_INPUT, prompt.as_ptr() as usize, prompt.len(), text.as_mut_ptr() as usize, text.len()) } }
-#[inline]
-pub fn dsn_text_input_with(prompt: &[u8], initial: &[u8], text: &mut [u8]) -> i32 { unsafe { dsn_call6(DSN_SYS_TEXT_INPUT_WITH, prompt.as_ptr() as usize, prompt.len(), initial.as_ptr() as usize, initial.len(), text.as_mut_ptr() as usize, text.len()) } }
 #[inline]
 pub fn dsn_fs_list(path: &[u8], entries: &mut [u8]) -> i32 { unsafe { dsn_call4(DSN_SYS_FS_LIST, path.as_ptr() as usize, path.len(), entries.as_mut_ptr() as usize, entries.len()) } }
 #[inline]
@@ -264,21 +256,11 @@ pub fn dsn_keystore(path: &[u8], key: &[u8], expires: u32) -> i32 { unsafe { dsn
 #[inline]
 pub fn dsn_fs_read_at(path: &[u8], offset: u32, data: &mut [u8]) -> i32 { unsafe { dsn_call5(DSN_SYS_FS_READ_AT, path.as_ptr() as usize, path.len(), offset as usize, data.as_mut_ptr() as usize, data.len()) } }
 #[inline]
-pub fn dsn_fs_folder(kind: i32, sub: &[u8], path: &mut [u8]) -> i32 { unsafe { dsn_call5(DSN_SYS_FS_FOLDER, kind as usize, sub.as_ptr() as usize, sub.len(), path.as_mut_ptr() as usize, path.len()) } }
+pub fn dsn_image_convert(src: &[u8], dest: &[u8], height: i32) -> i32 { unsafe { dsn_call5(DSN_SYS_IMAGE_CONVERT, src.as_ptr() as usize, src.len(), dest.as_ptr() as usize, dest.len(), ((height as u32 & 0xffff)) as usize) } }
 #[inline]
 pub fn dsn_net_request(head: &[u8], body: &[u8], resp: &mut [u8]) -> i32 { unsafe { dsn_call6(DSN_SYS_NET_REQUEST, head.as_ptr() as usize, head.len(), body.as_ptr() as usize, body.len(), resp.as_mut_ptr() as usize, resp.len()) } }
 #[inline]
-pub fn dsn_fetch_to_sd(url: &[u8], dest: &[u8]) -> i32 { unsafe { dsn_call4(DSN_SYS_FETCH_TO_SD, url.as_ptr() as usize, url.len(), dest.as_ptr() as usize, dest.len()) } }
-#[inline]
-pub fn dsn_http_request_to_sd(request: &[u8], body: &[u8], dest: &[u8]) -> i32 { unsafe { dsn_call6(DSN_SYS_HTTP_REQUEST_TO_SD, request.as_ptr() as usize, request.len(), body.as_ptr() as usize, body.len(), dest.as_ptr() as usize, dest.len()) } }
-#[inline]
-pub fn dsn_http_response_head(head: &mut [u8]) -> i32 { unsafe { dsn_call2(DSN_SYS_HTTP_RESPONSE_HEAD, head.as_mut_ptr() as usize, head.len()) } }
-#[inline]
-pub fn dsn_download_start(request: &[u8], body: &[u8], dest: &[u8]) -> i32 { unsafe { dsn_call6(DSN_SYS_DOWNLOAD_START, request.as_ptr() as usize, request.len(), body.as_ptr() as usize, body.len(), dest.as_ptr() as usize, dest.len()) } }
-#[inline]
-pub fn dsn_download_status(progress: &mut [u8]) -> i32 { unsafe { dsn_call2(DSN_SYS_DOWNLOAD_STATUS, progress.as_mut_ptr() as usize, progress.len()) } }
-#[inline]
-pub fn dsn_download_cancel() -> i32 { unsafe { dsn_call0(DSN_SYS_DOWNLOAD_CANCEL) } }
+pub fn dsn_fetch_to_sd(request: &[u8], dest: &[u8]) -> i32 { unsafe { dsn_call4(DSN_SYS_FETCH_TO_SD, request.as_ptr() as usize, request.len(), dest.as_ptr() as usize, dest.len()) } }
 #[inline]
 pub fn dsn_hash(algo: i32, data: &[u8], digest: &mut [u8]) -> i32 { unsafe { dsn_call5(DSN_SYS_HASH, ((algo as u32 & 0xff)) as usize, data.as_ptr() as usize, data.len(), digest.as_mut_ptr() as usize, digest.len()) } }
 #[inline]

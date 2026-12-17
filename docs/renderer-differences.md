@@ -15,19 +15,22 @@ The CrossPoint simulator (crosspoint-simulator) builds the firmware's own
 `GfxRenderer`, so it draws as the device does: check what this page flags
 there.
 
-## First: the firmware's dessen is older
+## First: shapes across the edge
 
-`feat/dessen-apps` pins dessen `951cde7`, 11 commits behind this repository.
-That copy lacks the binding's geometry fixes: a rectangle crossing the safe
-area's edge is cropped and then rounded (or stroked) along the crop, and line
-and triangle ends are clamped to the screen, which bends them. Bumping the
-pin removes this whole class; the rest of this page assumes it is current.
+The binding hands both targets each shape whole, under a clip of the safe
+area (and the app's `dsn_set_clip`), and each renderer cuts it pixel by pixel:
+`DisplayTarget` and `GfxRenderer` both clip, so a rounded rect, a stroke, a
+line or a triangle across the edge shows the same part of the same shape on
+both. A rect is cut 1,024 px outside the safe area first, and a point more
+than 8,192 px out draws nothing, on both. Only a target that cannot clip
+(neither of these) is handed nothing across the edge.
 
 ## Pixels: what a golden shows that a device does not
 
 | | Desktop | Device | Visible |
 |---|---|---|---|
 | **Dark grey** | 4x4 Bayer, ~75% ink (DisplayTarget `inkForColor`) | 50% checkerboard, `(x+y)` even (GR `drawPixelDither<DarkGray>`) | every dark-grey area |
+| **Light-grey 1 px lines** | ink only where x and y are both even (Bayer under 4): a line on an odd row or column has none, and what was under it stays | the same ink, white elsewhere: a line on an odd row or column draws white | a light-grey hairline, on both; use dark grey or 2 px |
 | **Grey fill over something** | grey ink added; what is under it stays | `fillRectDither` replaces: the gaps turn white | grey over text, ink or a picture |
 | **`DSN_SCRIM`** | light-grey ink over what is there, as `sdk/dessen_abi.h` says | replaced, as above: the screen behind a dialog becomes a plain pattern | very |
 | **Grey strokes, lines, triangles, bitmaps** | dithered | black (`GfxRendererTarget` maps every colour but white to black) | grey outlines |
@@ -41,7 +44,8 @@ pin removes this whole class; the rest of this page assumes it is current.
 | **Start of an app** | white | the previous screen, until the app draws over it | an app that does not clear |
 | **Small font's `J`** | a bare stem with no hook: the small font (freeink-sdk's `gallery_font.h`, Noto Sans 13 px, 1-bit) has no pixels for it, so "Jules" reads "\|ules" | the device font's J, with its hook | every small-font J; nothing clips it |
 | **Button hints** (`DESSEN_HINTS`) | four outlined boxes in a 40 px band | the theme's own hints, only in portrait on boards without touch | |
-| **`dsn_image_draw`** | stb_image decodes; the grey, the fitted size, the box filter and the Atkinson dither are the firmware's step for step (`host/Image.cpp`), and a progressive JPEG is cut to an eighth and smoothed up, as the device decodes it | JPEGDEC (JPEG) and CrossPoint's own PNG reader: IDCT rounding differs, so a JPEG's grey can be a level off and its dither differ in places. A JPEG one decoder reads and the other refuses (an unusual encoding) is `DSN_ERR_FORMAT` on one only. A board without PSRAM can answer `DSN_ERR_NO_MEMORY`; the desktop never does | scattered pixels of a photo; sizes and solid areas match |
+| **`dsn_image_convert`** | stb_image decodes (`host/Image.cpp`, desktop only), then the device's steps redone: grey, a progressive JPEG cut to an eighth and smoothed up, else box scaling, the Atkinson dither, the same 1-bit BMP | JPEGDEC's IDCT and the PNG reader in `Txt::convertCoverImageToBmp`: edges and the dither's grain differ by a few pixels; sizes, black, white and the error codes match (both pick the decoder by the name, copy a `.bmp`, refuse an interlaced PNG and anything over 2,048 x 3,072) | grey and photo areas |
+| **`dsn_back_button`** | a tap inside the exact rect is `b` (Back) | `HeaderBackTapTarget`: also taps up to 12 px around it; a long press there is not Back on either | taps just outside the rect |
 
 Identical by construction: black and white rounded fills, light-grey ink
 positions, bitmaps (both use `forEachBitmapPixel`), clipping, inverted text,
