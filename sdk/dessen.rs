@@ -7,6 +7,7 @@ pub const DSN_SYS_REFRESH: usize = 2;
 pub const DSN_SYS_SCREEN: usize = 3;
 pub const DSN_SYS_RANDOM: usize = 4;
 pub const DSN_SYS_DEVICE: usize = 5;
+pub const DSN_SYS_PANIC: usize = 6;
 pub const DSN_SYS_CLEAR: usize = 16;
 pub const DSN_SYS_FILL: usize = 17;
 pub const DSN_SYS_FILL_ROUND: usize = 18;
@@ -20,6 +21,7 @@ pub const DSN_SYS_BITMAP: usize = 25;
 pub const DSN_SYS_SET_CLIP: usize = 26;
 pub const DSN_SYS_BUTTON_HINTS: usize = 27;
 pub const DSN_SYS_DESCRIBE: usize = 28;
+pub const DSN_SYS_BACK_BUTTON: usize = 29;
 pub const DSN_SYS_TIME: usize = 32;
 pub const DSN_SYS_DEVICE_ID: usize = 33;
 pub const DSN_SYS_CLOCK: usize = 35;
@@ -33,6 +35,7 @@ pub const DSN_SYS_FS_DELETE: usize = 51;
 pub const DSN_SYS_FS_APP_DIR: usize = 52;
 pub const DSN_SYS_KEYSTORE: usize = 53;
 pub const DSN_SYS_FS_READ_AT: usize = 54;
+pub const DSN_SYS_IMAGE_CONVERT: usize = 55;
 pub const DSN_SYS_NET_REQUEST: usize = 56;
 pub const DSN_SYS_FETCH_TO_SD: usize = 57;
 pub const DSN_SYS_HASH: usize = 64;
@@ -197,6 +200,8 @@ pub fn dsn_random() -> u32 { unsafe { dsn_call0(DSN_SYS_RANDOM) as u32 } }
 #[inline]
 pub fn dsn_device(info: &mut [u8]) -> u32 { unsafe { dsn_call2(DSN_SYS_DEVICE, info.as_mut_ptr() as usize, info.len()) as u32 } }
 #[inline]
+pub fn dsn_panic(text: &[u8]) -> i32 { unsafe { dsn_call2(DSN_SYS_PANIC, text.as_ptr() as usize, text.len()) } }
+#[inline]
 pub fn dsn_clear() { unsafe { dsn_call0(DSN_SYS_CLEAR); } }
 #[inline]
 pub fn dsn_fill(x: i32, y: i32, w: i32, h: i32, color: i32) { unsafe { dsn_call3(DSN_SYS_FILL, ((x as u32 & 0xffff) | ((y as u32 & 0xffff) << 16)) as usize, ((w as u32 & 0xffff) | ((h as u32 & 0xffff) << 16)) as usize, ((color as u32 & 0xff)) as usize); } }
@@ -222,6 +227,8 @@ pub fn dsn_set_clip(x: i32, y: i32, w: i32, h: i32) -> i32 { unsafe { dsn_call2(
 pub fn dsn_button_hints(labels: &[u8]) -> i32 { unsafe { dsn_call2(DSN_SYS_BUTTON_HINTS, labels.as_ptr() as usize, labels.len()) } }
 #[inline]
 pub fn dsn_describe(x: i32, y: i32, w: i32, h: i32, report: &[u8]) -> i32 { unsafe { dsn_call4(DSN_SYS_DESCRIBE, ((x as u32 & 0xffff) | ((y as u32 & 0xffff) << 16)) as usize, ((w as u32 & 0xffff) | ((h as u32 & 0xffff) << 16)) as usize, report.as_ptr() as usize, report.len()) } }
+#[inline]
+pub fn dsn_back_button(x: i32, y: i32, w: i32, h: i32) -> i32 { unsafe { dsn_call2(DSN_SYS_BACK_BUTTON, ((x as u32 & 0xffff) | ((y as u32 & 0xffff) << 16)) as usize, ((w as u32 & 0xffff) | ((h as u32 & 0xffff) << 16)) as usize) } }
 #[inline]
 pub fn dsn_time() -> u32 { unsafe { dsn_call0(DSN_SYS_TIME) as u32 } }
 #[inline]
@@ -249,9 +256,11 @@ pub fn dsn_keystore(path: &[u8], key: &[u8], expires: u32) -> i32 { unsafe { dsn
 #[inline]
 pub fn dsn_fs_read_at(path: &[u8], offset: u32, data: &mut [u8]) -> i32 { unsafe { dsn_call5(DSN_SYS_FS_READ_AT, path.as_ptr() as usize, path.len(), offset as usize, data.as_mut_ptr() as usize, data.len()) } }
 #[inline]
+pub fn dsn_image_convert(src: &[u8], dest: &[u8], height: i32) -> i32 { unsafe { dsn_call5(DSN_SYS_IMAGE_CONVERT, src.as_ptr() as usize, src.len(), dest.as_ptr() as usize, dest.len(), ((height as u32 & 0xffff)) as usize) } }
+#[inline]
 pub fn dsn_net_request(head: &[u8], body: &[u8], resp: &mut [u8]) -> i32 { unsafe { dsn_call6(DSN_SYS_NET_REQUEST, head.as_ptr() as usize, head.len(), body.as_ptr() as usize, body.len(), resp.as_mut_ptr() as usize, resp.len()) } }
 #[inline]
-pub fn dsn_fetch_to_sd(url: &[u8], dest: &[u8]) -> i32 { unsafe { dsn_call4(DSN_SYS_FETCH_TO_SD, url.as_ptr() as usize, url.len(), dest.as_ptr() as usize, dest.len()) } }
+pub fn dsn_fetch_to_sd(request: &[u8], dest: &[u8]) -> i32 { unsafe { dsn_call4(DSN_SYS_FETCH_TO_SD, request.as_ptr() as usize, request.len(), dest.as_ptr() as usize, dest.len()) } }
 #[inline]
 pub fn dsn_hash(algo: i32, data: &[u8], digest: &mut [u8]) -> i32 { unsafe { dsn_call5(DSN_SYS_HASH, ((algo as u32 & 0xff)) as usize, data.as_ptr() as usize, data.len(), digest.as_mut_ptr() as usize, digest.len()) } }
 #[inline]

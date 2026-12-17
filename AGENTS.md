@@ -9,7 +9,7 @@ not break.
 ## What this repo is
 
 A sandboxed app runtime for CrossPoint / FreeInk e-paper readers. An app is a
-small RV32IM binary run by a ~1.3 KB interpreter **inside** the firmware — not
+small RV32IM (or RV32IMC) binary run by a ~1.3 KB interpreter **inside** the firmware — not
 flashed, not a browser script. Apps draw through the FreeInk SDK and reach the
 device only through system calls.
 
@@ -45,7 +45,8 @@ the **crosspoint-reader** repo on branch `feat/dessen-apps`, behind
    firmware + apps must be rebuilt together. (Once released, `abi/freeink.api`
    numbers become append-only.)
 2. **Every value from an app is untrusted.** A call's host statement must clip
-   rectangles (`clip`), pin points (`pin`), bounds-check buffers (`dvm_ptr` via
+   rectangles (`clip`, or `shape` for a shape the target draws whole under the
+   step's clip), place points (`place`), bounds-check buffers (`dvm_ptr` via
    the `buf`/`out` types), and range-check enums before anything reaches the
    draw target or SDK. The sandbox stops memory escapes; *you* stop a bad
    coordinate or length from corrupting a draw. Never pass a raw app integer to
@@ -65,10 +66,11 @@ the **crosspoint-reader** repo on branch `feat/dessen-apps`, behind
 ## Build & test
 
 ```sh
-make test     # generate, build VM + C and Rust apps, run the suite  ← run this after any change
+make test     # generate, build VM + C and Rust apps, run the suite for rv32im and rv32imc (on a DVM_RVC=1 VM)  ← run this after any change
 make sd       # stage build/sd/plugins/<app>/ (C and Rust apps) for an SD card
-make test RUST=no   # C only, when Rust (riscv32im target) is absent
-make size     # ESP32-C3 flash cost of the VM and the binding
+make test RUST=no   # C only, when Rust (riscv32imc/riscv32im targets) is absent
+make MARCH=rv32imc sd  # apps with compressed instructions, for a DVM_RVC=1 VM (default: rv32im)
+make size     # ESP32-C3 flash cost of the VM (without and with RV32C) and the binding
 make fmt      # cargo fmt the Rust SDK and the hand-written Rust apps (rustfmt.toml)
 make lint     # rustfmt --check and clippy -D warnings on the Rust (CI runs it)
 zig build     # the Zig apps with Zig alone (build.zig, also read by zls); zig build run -Dapp=hello
@@ -80,7 +82,8 @@ An app in a repository of its own tests its screens in CI with the Dessen
 CLI's `dessen-test` action alone. What the desktop draws differently from a
 device: [`docs/renderer-differences.md`](docs/renderer-differences.md).
 `dsn` compiles `host/Session.cpp`, `host/Png.cpp`, `host/DesktopServices.cpp`
-and `freeink/DessenFreeInk.cpp` into itself, through a small C interface of
+and `freeink/DessenFreeInk.cpp` into itself, with `-DDESSEN_DESKTOP` (the
+desktop calls), through a small C interface of
 its own (`native/dessen_runtime.cpp` there): changing `Session`'s interface
 breaks its build, so change it in the same step.
 
@@ -112,19 +115,23 @@ the stable `tools/` path.
    real device, since the desktop test font is tiny.
 4. Remember the limits: 64 KB fixed memory, no libc, no `malloc`, no 64-bit
    divide helper unless you add one. Hand-write small helpers like the examples.
+   Use the SDK's [app-side layer](docs/writing-apps.md#the-app-side-layer)
+   (requests, the app's own files and a bounded cache, `require`) before raw calls; it is app
+   code, so it grows there, never in `abi/freeink.api`.
 5. Add `<name>` to `APPS` (and `SD_APPS` if it should launch on a device) in the
    `Makefile`; add `apps/<name>.json` with `title` + `description`. Add
-   `"requires": ["touch"]` (or `["buttons"]`) only if the app is unusable
-   without it; an app with both paths needs no `requires`.
+   `"requires": ["touch"]` (or `["buttons"]`, `["psram"]`) only if the app is
+   unusable without it; an app with both paths needs no `requires`.
 6. `build/dessen build/<name>.bin` to run on the desktop (`c/b/p/n` = events;
-   `DESSEN_BOARD=touch|buttons|both` picks the board, `DESSEN_MANIFEST` the
-   manifest it checks; exit 103 = the board cannot drive the app).
+   `DESSEN_BOARD=touch|buttons|both` picks the board, `DESSEN_PSRAM=1` gives it
+   PSRAM, `DESSEN_MANIFEST` the manifest it checks; exit 103 (`DSN_EXIT_NEEDS`) = the board cannot
+   drive the app).
 7. Add a check and run `make test`.
 
 ## xpui apps
 
-The xpui apps (Rust, on the xpui framework: Book Nook, the launchers, the
-Rust versions of the C apps) live in the [dessen-apps](https://github.com/Free-Ink/dessen-apps)
+The xpui apps (Rust, on the xpui framework: the launchers, the Rust
+versions of the C apps and more) live in the [dessen-apps](https://github.com/Free-Ink/dessen-apps)
 repository, with their screen tests (`dsn test`, from the Dessen CLI, on
 this repository's runner compiled into dsn) and unit tests. Its
 `AGENTS.md` has the recipe for testing one. A change here that moves what the
@@ -145,9 +152,13 @@ When an app needs something FreeInk/CrossPoint can do but no call exposes:
    - The statement sees args as locals plus `target`, `screen` (a `View` =
      safe-area size+origin), `self` (the `FreeInkHost`), and `vm`. Set `result`
      to return.
-   - **Sanitize**: `clip(x,y,w,h,screen)` for rects, `pin(x,y,screen)` for
+   - **Sanitize**: `clip(x,y,w,h,screen)` for rects, `shape(self,x,y,w,h,screen)`
+     for a shape drawn whole under the clip, `place(self,screen,points,xy,n)` for
      points, range-check every enum/flag, and reject (`result = -1`) rather than
      trust. Look at calls 17–25 for the pattern.
+   - A call only the desktop runner has (a test aid) is marked `[desktop]`
+     before the `:`; its case is compiled only with `DESSEN_DESKTOP`, so a
+     firmware carries no code for it and answers -1.
 3. If the SDK side needs a helper (like `drawText`/`drawBitmap`/`writeDeviceInfo`),
    add it to the anonymous namespace in `freeink/DessenFreeInk.cpp`.
 4. Add matching constants to `sdk/dessen_abi.h` if the call takes enums/flags.
@@ -165,21 +176,24 @@ When an app needs something FreeInk/CrossPoint can do but no call exposes:
 
 Every screen you build follows these. The full version, with the reasons and a
 checklist, is [`docs/writing-apps.md`](docs/writing-apps.md#screen-standards);
-Book Nook, [`apps/xpui/nook`](https://github.com/Free-Ink/dessen-apps/tree/main/apps/xpui/nook) in dessen-apps, is the
-reference implementation.
+the xpui apps in [dessen-apps](https://github.com/Free-Ink/dessen-apps) follow
+them.
 
 1. **Bar, content, line.** A bar across the top (one line of body text + 16 px
    high), the content, and one line under it; all inside one margin. No host
    title band when the bar says where you are.
 2. **The bar says where you are and what you can do.** Root screen: a bold
    label and detail on the left. Pushed screen: a **back arrow** (three 3 px
-   strokes, not xpui's thin chevron) and its title. Every screen has a rule
+   strokes) and its title; an app that draws its own bar hands the arrow's
+   tap rect to `dsn_back_button`, so a tap on it is Back. Every screen has a rule
    under the bar, unless the screen has a reason to go without it.
-   Both start 8 px from the top; do not use xpui's taller `NavigationScreen`
-   header. Actions on the right as outlined capsules, at most three, `?` last.
+   Both start 8 px from the top; xpui's `NavigationScreen` draws this bar, its
+   arrow and its `toolbar`. Actions on the right as small icon buttons
+   (`BarButton`), at most three, `?` last; an action that needs a word is a
+   button in the body.
 3. **Navigation is a stack.** A second page is a pushed screen
    (`xpui::present`), never a flag that swaps a body. Its back arrow pops it
-   (`xpui::finish_screen`) and so does the system Back. Never "tap anywhere to
+   (`xpui::dismiss`) and so does the system Back. Never "tap anywhere to
    go back".
 4. **One primary button.** Solid ink capsule for the screen's one next step,
    outlined for everything else. Ask before destroying work, with the host's
@@ -220,7 +234,7 @@ reference implementation.
   graphics for a mini-game in code: pieces, boards and state marks that are
   legible, cheap to draw and kind to the panel. Read it before drawing any.
 - `abi/freeink.api` — the whole call list, with the format spec at the top.
-- `freeink/DessenFreeInk.cpp` — the sanitizers (`clip`, `pin`, `guestStr`,
+- `freeink/DessenFreeInk.cpp` — the sanitizers (`clip`, `shape`, `place`, `guestStr`,
   `drawText`, `drawBitmap`) every call relies on.
 - FreeInk SDK: `freeink-sdk/libs/ui/FreeInkUI/include/` — `DrawTarget`,
   `DeviceContext`, `TextStyle`, the component library you're projecting from.

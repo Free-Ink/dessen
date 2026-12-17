@@ -30,6 +30,9 @@ fn main() {
         println!("cargo:rustc-link-arg-examples=-Tdessen.ld");
     }
 
+    // `--cfg dessen_panic_message`: the panic handler reports the whole message
+    // and where (src/rt.rs).
+    println!("cargo::rustc-check-cfg=cfg(dessen_panic_message)");
     println!("cargo:rerun-if-changed={}", header.display());
     println!("cargo:rerun-if-changed={}", sdk.join("app.ld").display());
     println!("cargo:rerun-if-changed={}", sdk.join("dessen.rs").display());

@@ -3,9 +3,18 @@
 // by offline fixtures; text input by stdin. Nothing here is firmware — it exists
 // so apps and the binding are testable on a workstation.
 #pragma once
+// The desktop has the desktop calls (describe, panic): every file of a
+// desktop build is compiled with DESSEN_DESKTOP, the binding's included.
+#ifndef DESSEN_DESKTOP
+#error "build the desktop runner with -DDESSEN_DESKTOP"
+#endif
+#include <cstdint>
 #include <ctime>
 #include <functional>
 #include <string>
+#include <vector>
+
+#include <FreeInkUICore.h>
 
 #include "DessenServices.h"
 #include "Input.h"
@@ -25,6 +34,13 @@ class DesktopServices : public Services {
   void drawButtonHints(freeink::ui::DrawTarget& target, const freeink::ui::Rect& band,
                        const char* const labels[4]) override;
 
+  // back_button: the rect is kept, in panel pixels (empty: none), and the
+  // runner turns a tap inside it into Back (backTapped), as a device does,
+  // whether the app waits for an event or a download has stalled.
+  int backButton(const freeink::ui::Rect& rect) override;
+  bool backTapped(int x, int y) const;
+  const freeink::ui::Rect& backButtonRect() const { return back_; }
+
   // core
   uint32_t timeNow() override;
   int clock(uint8_t* out) override;
@@ -39,11 +55,20 @@ class DesktopServices : public Services {
   int fsDelete(const char* path) override;
   int fsAppDir(char* out, uint32_t cap) override;
   int keystore(const char* path, const uint8_t* key, uint32_t n, uint32_t expires) override;
+  // image_convert: the file decoded with stb_image and made the firmware's
+  // BMP (host/Image.h). As on a device, whose converter picks by the name, a
+  // .bmp is copied as it is and a name without .jpg, .jpeg or .png is
+  // DSN_ERR_FORMAT.
+  int imageConvert(const char* src, const char* dest, uint32_t height) override;
+  // Makes the app's folder (`appDir`) under the storage root when it is not
+  // there, as a device always has it, so a test's storage needs no empty one.
+  void makeAppFolder();
   // launcher/home
   int recents(char* out, uint32_t cap) override;
   int recentShelf(uint32_t first, uint32_t count, char* out, uint32_t cap) override;
-  // The desktop has no covers. With fakeCovers set it makes one, a 2:3 portrait
-  // as tall as asked, so an app's cover buffers are measured at their worst.
+  // The desktop has no covers. With fakeCovers set it makes one, a 3:4 portrait
+  // as tall as asked (the widest cover an app takes; the firmware gives each at
+  // its book's own shape), so an app's cover buffers are measured at their worst.
   int bookCover(const char*, uint32_t height, uint8_t* out, uint32_t cap) override;
   bool fakeCovers = false;
   // The clock stopped at these unix seconds (the screen tests); -1 reads DESSEN_NOW,
@@ -54,7 +79,7 @@ class DesktopServices : public Services {
   // dsn_describe: a report is checked (host/Describe.h) and, when it reads,
   // handed here as its trace line; the runner puts it in the trace.
   std::function<void(const std::string&)> onDescribe;
-  int describe(const freeink::ui::Rect& rect, const uint8_t* report, uint32_t len) override;
+  int describe(const freeink::ui::Rect& rect, const uint8_t* report, uint32_t len) override;  // a desktop call
   int bookProgress(const char* path) override;
   // crypto
   int hash(int algo, const uint8_t* data, uint32_t n, uint8_t* out, uint32_t cap) override;
@@ -72,9 +97,21 @@ class DesktopServices : public Services {
   int haptic(int ms, int intensity) override;
   int accel(uint8_t* out) override;
   int wifiConnectStart() override;
-  // async — desktop completes them synchronously, so poll() is never reached
-  int netStart(const char* head, const uint8_t* body, uint32_t bn, uint8_t* resp, uint32_t cap) override;
-  int fetchStart(const char* url, const char* dest) override;
+  // async: the desktop completes them at once, but for a stalled download.
+  // Network fixtures, read from `netRoot`: <host><path> is the body and
+  // <...>.status its status (200 without). fetch_to_sd also reads
+  // <...>.require, the request headers it needs, by name and exact value:
+  // without one, the answer is a 401 (DSN_ERR_DENIED, as a 403 is), and
+  // <...>.stall: a server gone silent, so the download waits (kPending) until
+  // the reader stops it with Back (DSN_ERR_CANCELLED). Only a 2xx is saved.
+  int netStart(const char* request, uint32_t len, const uint8_t* body, uint32_t bn, uint8_t* resp,
+               uint32_t cap) override;
+  int fetchStart(const char* request, uint32_t len, const char* dest) override;
+  int poll() override;
+  // The download in flight has stalled: it moves no more until it is
+  // cancelled, so the runner reads its input, and Back cancels it.
+  bool downloadStalled() const { return stalled_; }
+  void downloadCancel() { cancelled_ = stalled_; }
   int textInputStart(const char* prompt, char* out, uint32_t cap) override;
   int keygenStart(uint32_t bits, uint8_t* pub, uint32_t pubCap, uint8_t* priv, uint32_t privCap) override;
 
@@ -88,10 +125,24 @@ class DesktopServices : public Services {
   // Recently added books in newest-first order.
   std::string addedFixture =
       "/books/dune.epub\tDune\tFrank Herbert\t-1\n/books/neuromancer.epub\tNeuromancer\tWilliam Gibson\t-1\n";
+  // The host's data, read from the storage root in place of the fixtures
+  // above, so a test gives an app the device it needs by writing files, as it
+  // gives it storage. One file so far: <fsRoot>/.dessen/shelf.tsv, the shelf.
+  // A book a line, "path\ttitle\tauthor\tprogress": a path of 1 to 511 bytes
+  // from "/", a title and an author of up to 255 bytes, and a progress of 0 to
+  // 100 for a book opened (a recent book, listed first, in the file's order)
+  // or -1 for one only added (listed after them). A blank line is an entry the
+  // firmware could not read, among the added ones; an empty file, no books.
+  // Without the file (or without storage) the fixtures stay. False, with the
+  // file and line in `error`, for a file that is not that.
+  bool readHostData(std::string& error);
+  static constexpr const char* kShelfFile = "/.dessen/shelf.tsv";
 
  private:
   time_t desktopNow() const;
   std::string fsRoot_, appDir_, netRoot_;
+  bool stalled_ = false, cancelled_ = false;  // the stalled download, and whether Back stopped it
+  freeink::ui::Rect back_{};                  // back_button's rect, panel pixels
 };
 
 }  // namespace dessen

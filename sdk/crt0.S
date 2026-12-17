@@ -4,7 +4,11 @@
     .word DSN_MAGIC
     .word __mem_size
     .word _start
+#ifdef __riscv_compressed /* built for rv32imc: say so (dessen_abi.h) */
+    .word DSN_API_VERSION | DSN_IMAGE_RVC
+#else
     .word DSN_API_VERSION
+#endif
 
     .section .text._start, "ax"
     .globl _start

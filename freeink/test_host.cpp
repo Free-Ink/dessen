@@ -1,13 +1,15 @@
 // Host check for the FreeInk binding: runs real app binaries against a
-// recording DrawTarget. Usage: test_host hello oob lightsout dice sudoku drawtest asynctest home (.bin)
+// recording DrawTarget. Usage: test_host hello oob lightsout dice sudoku drawtest asynctest home imagetest (.bin)
 #include <algorithm>
 #include <cassert>
 #include <cctype>
 #include <csignal>
 #include <cstdlib>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <string>
+#include <tuple>
 #include <sys/resource.h>
 #include <unistd.h>
 #include <vector>
@@ -38,7 +40,7 @@ struct ParkingNet : dessen::Services {
   uint8_t* resp = nullptr;
   uint32_t cap = 0;
   int polls = 0;
-  int netStart(const char*, const uint8_t*, uint32_t, uint8_t* r, uint32_t c) override {
+  int netStart(const char*, uint32_t, const uint8_t*, uint32_t, uint8_t* r, uint32_t c) override {
     resp = r;
     cap = c;
     countdown = ticks;
@@ -101,7 +103,7 @@ static void testAsync(const char* appPath) {
   dev.height = 300;
   InputSnapshot none;
   int busyTicks = 0;
-  dessen::State st;
+  dessen::State st = dessen::State::Running;
   for (int i = 0; i < 50; i++) {
     st = host.step(target, dev, none);
     if (st == dessen::State::Busy) busyTicks++;
@@ -156,12 +158,123 @@ static void testPkcs12() {
   EVP_PKEY_free(key);
 }
 
+// What was drawn, without the clips each step sets and puts back.
+static std::vector<std::string> drawn(const std::vector<std::string>& ops) {
+  std::vector<std::string> out;
+  for (const std::string& op : ops)
+    if (op.rfind("clip ", 0) != 0) out.push_back(op);
+  return out;
+}
+
 static uint32_t readApp(const char* path) {
   FILE* f = fopen(path, "rb");
   assert(f && "app binary missing");
   const size_t n = fread(mem, 1, sizeof mem, f);
   fclose(f);
   return static_cast<uint32_t>(n);
+}
+
+// A GET of `url`, laid out as the binding hands a request to a host.
+static std::string laidOut(const std::string& url) { return std::string("GET\0", 4) + url + std::string("\0\0", 2); }
+static int fetchFrom(dessen::DesktopServices& service, const char* url, const char* dest) {
+  const std::string request = laidOut(url);
+  return service.fetchStart(request.data(), static_cast<uint32_t>(request.size()), dest);
+}
+
+// What the binding hands the host for back_button and image_convert, after
+// its checks: drawtest's calls, recorded.
+struct Recording : dessen::Services {
+  std::vector<Rect> backs;
+  std::vector<std::tuple<std::string, std::string, uint32_t>> converts;
+  int backButton(const Rect& rect) override {
+    backs.push_back(rect);
+    return 0;
+  }
+  int imageConvert(const char* src, const char* dest, uint32_t height) override {
+    converts.emplace_back(src, dest, height);
+    return 0;
+  }
+};
+
+static bool same(const Rect& a, const Rect& b) {
+  return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
+}
+
+// back_button's rect is cut to the safe area and moved into panel
+// coordinates, as a draw's is: empty when nothing is left (the host clears
+// it then); image_convert's height, paths and their difference are checked
+// before the host is called.
+static void testBackAndConvert(const char* drawtest) {
+  for (const bool bezel : {false, true}) {
+    DeviceContext screen;
+    screen.width = 480, screen.height = 800;
+    if (bezel) screen.safeArea = Insets{10, 20, 30, 40};  // top, right, bottom, left: the app's (0,0) at 40,10
+    const int16_t left = bezel ? 40 : 0, top = bezel ? 10 : 0, wide = bezel ? 420 : 480, tall = bezel ? 760 : 800;
+    TraceTarget target;
+    Recording services;
+    dessen::FreeInkHost host;
+    host.setServices(&services);
+    InputSnapshot none;
+    assert(host.load(mem, readApp(drawtest), sizeof mem));
+    while (host.step(target, screen, none) == dessen::State::Running) {}
+    assert(host.state() == dessen::State::Exited && host.exitCode() == 0);
+    assert(services.backs.size() == 5);
+    assert(same(services.backs[0], Rect{static_cast<int16_t>(left + 8), static_cast<int16_t>(top + 8), 40, 40}));
+    assert(same(services.backs[1], Rect{left, top, 30, 30}));
+    assert(services.backs[2].empty() && services.backs[3].empty());
+    assert(same(services.backs[4], Rect{left, top, wide, static_cast<int16_t>(tall < 767 ? tall : 767)}));
+    using Convert = std::tuple<std::string, std::string, uint32_t>;
+    assert((services.converts == std::vector<Convert>{{"/a.png", "/a.bmp", 2048}, {"/a.png", "/b.bmp", 2}}));
+  }
+}
+
+// image_convert and dsn_image_draw: apps/imagetest.c on a copy of
+// apps/imagetest, drawn through FreeInk's framebuffer on black: each BMP where
+// the app put it, a strip at a time, white where the picture is white.
+static void testImageDraw(const char* app) {
+  namespace fs = std::filesystem;
+  std::string prefix = (fs::temp_directory_path() / "dessen-imagetest-XXXXXX").string();
+  assert(mkdtemp(prefix.data()));
+  for (const auto& entry : fs::directory_iterator("apps/imagetest")) fs::copy(entry.path(), prefix);
+  DeviceContext screen;
+  screen.width = 480, screen.height = 800;
+  TraceTarget target;
+  Snapshot picture(480, 800);
+  target.also = &picture.target;
+  dessen::DesktopServices services(prefix);
+  dessen::FreeInkHost host;
+  host.setServices(&services);
+  InputSnapshot none;
+  assert(host.load(mem, readApp(app), sizeof mem));
+  while (host.step(target, screen, none) == dessen::State::Running) {}
+  assert(host.state() == dessen::State::Exited && host.exitCode() == 0);
+  fs::remove_all(prefix);
+  const auto inked = [&](int x, int y) { return !(picture.fb[y * picture.rowBytes + x / 8] & (0x80 >> (x % 8))); };
+  const auto share = [&](int left, int top, int wide, int tall) {
+    int ink = 0;
+    for (int y = top; y < top + tall; y++)
+      for (int x = left; x < left + wide; x++) ink += inked(x, y);
+    return ink * 100 / (wide * tall);
+  };
+  // The PNG's 60 x 90 at 10,20: black then white in its top 60 rows, its
+  // grey dithered to near half ink; the black around it untouched.
+  assert(inked(10, 20) && inked(39, 79) && !inked(40, 20) && !inked(69, 79) && inked(9, 20) && inked(70, 20));
+  assert(share(40, 20, 30, 60) == 0 && share(10, 20, 30, 60) == 100);
+  assert(share(10, 80, 60, 30) >= 30 && share(10, 80, 60, 30) <= 70);
+  // The JPEG's 20 x 30 at 100,20.
+  assert(inked(101, 25) && !inked(118, 25) && inked(120, 25));
+  // The progressive JPEG's 120 x 180 at 10,120: only its corners are sure.
+  assert(inked(11, 121) && !inked(128, 121) && inked(11, 238) && !inked(128, 238));
+  assert(share(12, 242, 116, 56) >= 30 && share(12, 242, 116, 56) <= 70);
+  // The bottom-up BMP at 200,20, white first in its palette: from the top, a
+  // full row of ink, the left 4, the right 4, none.
+  for (int x = 200; x < 216; x++) {
+    assert(inked(x, 20) && inked(x, 21) == (x < 204) && inked(x, 22) == (x >= 212) && !inked(x, 23));
+  }
+  // Across the right edge at 450,400: its black half fills the last 30 columns.
+  assert(share(450, 400, 30, 60) == 100 && share(450, 460, 30, 30) < 100);
+  // Across the top at 300,-70: only its last 20 rows, grey, show.
+  assert(share(300, 0, 60, 20) >= 30 && share(300, 0, 60, 20) <= 70 && share(300, 20, 60, 20) == 100);
 }
 
 static void testDesktopStorage() {
@@ -184,7 +297,7 @@ static void testDesktopStorage() {
   assert(service.fsRead("/link", output, sizeof output) == DSN_ERR_IO);
   assert(service.fsWrite("/redirect/untouched", original, sizeof original) == DSN_ERR_IO);
   assert(!fs::exists(fixtures / "untouched"));
-  assert(service.fetchStart("https://example.test/book", "/link") == DSN_ERR_IO);
+  assert(fetchFrom(service, "https://example.test/book", "/link") == DSN_ERR_IO);
   assert(dessen::DesktopServices("").fsRead("/saved", output, sizeof output) == DSN_ERR_UNAVAILABLE);
 
   struct rlimit oldLimit;
@@ -193,15 +306,118 @@ static void testDesktopStorage() {
   const auto oldHandler = std::signal(SIGXFSZ, SIG_IGN);
   assert(oldHandler != SIG_ERR && setrlimit(RLIMIT_FSIZE, &shortLimit) == 0);
   assert(service.fsWrite("/saved", replacement, sizeof replacement) == DSN_ERR_IO);
-  assert(service.fetchStart("https://example.test/book", "/saved") == DSN_ERR_IO);
+  assert(fetchFrom(service, "https://example.test/book", "/saved") == DSN_ERR_IO);
   assert(setrlimit(RLIMIT_FSIZE, &oldLimit) == 0);
   std::signal(SIGXFSZ, oldHandler);
   assert(service.fsRead("/saved", output, sizeof output) == sizeof original);
   assert(memcmp(output, original, sizeof original) == 0);
   assert(std::distance(fs::directory_iterator(storage), fs::directory_iterator()) == 3);
-  assert(service.fetchStart("https://example.test/book", "/saved") == sizeof replacement);
+  assert(fetchFrom(service, "https://example.test/book", "/saved") == sizeof replacement);
   assert(service.fsRead("/saved", output, sizeof output) == sizeof replacement);
+
+  // A URL's fixture file has the characters Windows forbids in a file name as
+  // %XX, so fixtures check out anywhere; the URL's own characters never name it.
+  const auto fixture = [&](const char* name, const char* text) {
+    FILE* file = fopen((fixtures / "example.test" / name).c_str(), "wb");
+    assert(file && fputs(text, file) >= 0 && fclose(file) == 0);
+  };
+  fixture("export-link%3Ftz=0", "query");
+  fixture("a%3Ab%2Ac%22d%3Ce%3Ef%7Cg%5Ch%09i", "forbidden");
+  fixture("plain?tz=0", "unencoded");
+  uint8_t answer[64];
+  const auto get = [&](const char* url) {
+    const std::string request = laidOut(url);
+    const int len = service.netStart(request.data(), static_cast<uint32_t>(request.size()), nullptr, 0, answer,
+                                     sizeof answer);
+    return len < 0 ? std::to_string(len) : std::string(reinterpret_cast<char*>(answer) + 4, len); // after the status
+  };
+  assert(get("https://example.test/export-link?tz=0") == "query");
+  assert(get("https://example.test/a:b*c\"d<e>f|g\\h\ti") == "forbidden");
+  assert(get("https://example.test/plain?tz=0") == std::to_string(DSN_ERR_IO));
+  assert(fetchFrom(service, "https://example.test/export-link?tz=0", "/query") == 5);
   fs::remove_all(base);
+}
+
+// The host's data comes from the storage root by one rule: .dessen/shelf.tsv,
+// when there is one, is the shelf; without it the fixtures stay. The opened
+// books (a progress) are the recents and come first; a bad line is refused
+// with its number, before anything is replaced.
+static void testShelfFile() {
+  namespace fs = std::filesystem;
+  std::string prefix = (fs::temp_directory_path() / "dessen-shelf-XXXXXX").string();
+  assert(mkdtemp(prefix.data()));
+  const fs::path root = prefix;
+  const auto write = [&](const std::string& text) {
+    FILE* file = fopen((root / ".dessen" / "shelf.tsv").c_str(), "wb");
+    assert(file && fwrite(text.data(), 1, text.size(), file) == text.size() && fclose(file) == 0);
+  };
+  std::string error;
+  dessen::DesktopServices none(""), bare(root.string());
+  const std::string recents = none.recentsFixture, added = none.addedFixture;
+  assert(none.readHostData(error) && bare.readHostData(error) && error.empty());
+  assert(bare.recentsFixture == recents && bare.addedFixture == added);
+
+  fs::create_directory(root / ".dessen");
+  write("");
+  dessen::DesktopServices empty(root.string());
+  char row[DSN_SHELF_RECORD_MAX];
+  assert(empty.readHostData(error));
+  assert(empty.recentShelf(0, 1, row, sizeof row) == 0 && empty.recents(row, sizeof row) == 0);
+
+  // The longest record a shelf holds, among an added book, a blank entry and
+  // a second opened one: opened first, in the file's order.
+  const std::string longest = "/" + std::string(DSN_BOOK_PATH_MAX - 1, 'p') + "\t" + std::string(255, 't') + "\t" +
+                              std::string(255, 'a');
+  write("/books/added.epub\tAdded\tA. Writer\t-1\n" + longest + "\t100\n\n/books/b.epub\tB\t\t0");
+  dessen::DesktopServices shelf(root.string());
+  assert(shelf.readHostData(error));
+  assert(shelf.recentsFixture == longest + "\t100\n/books/b.epub\tB\t\t0\n");
+  std::vector<std::string> rows;
+  for (int index = 0;; ++index) {
+    const int len = shelf.recentShelf(index, 1, row, sizeof row);
+    if (len <= 0) break;
+    rows.emplace_back(row, len);
+  }
+  assert(rows.size() == 4 && rows[0] == longest + "\t-1\n" && rows[1] == "/books/b.epub\tB\t\t-1\n");
+  assert(rows[2] == "/books/added.epub\tAdded\tA. Writer\t-1\n" && rows[3] == "\n");
+  assert(shelf.bookProgress("/books/b.epub") == 0 && shelf.bookProgress("/books/added.epub") == -1);
+
+  // Each of these is refused, naming its line; the fixtures stay as they were.
+  const char* bad[] = {"/books/a.epub Title Author 5",         "/books/a.epub\tTitle\tAuthor",
+                       "/books/a.epub\tT\tA\t5\textra",        "books/a.epub\tT\tA\t5",
+                       "\tT\tA\t5",                            "/books/a.epub\tT\tA\t101",
+                       "/books/a.epub\tT\tA\t-2",                "/books/a.epub\tT\tA\tfive",
+                       "/books/a.epub\tT\tA\t5\r"};
+  for (const char* line : bad) {
+    write("/books/fine.epub\tFine\tWriter\t5\n" + std::string(line) + "\n");
+    dessen::DesktopServices refused(root.string());
+    error.clear();
+    assert(!refused.readHostData(error) && refused.recentsFixture == recents);
+    assert(error.find(".dessen/shelf.tsv:2: a book is path<TAB>title<TAB>author<TAB>progress") != std::string::npos);
+  }
+  for (const std::string& line : {"/" + std::string(DSN_BOOK_PATH_MAX, 'p') + "\tT\tA\t5",
+                                  "/b\t" + std::string(256, 't') + "\tA\t5", "/b\tT\t" + std::string(256, 'a') + "\t5"}) {
+    write(line);
+    dessen::DesktopServices refused(root.string());
+    assert(!refused.readHostData(error) && error.find("shelf.tsv:1:") != std::string::npos);
+  }
+  fs::remove(root / ".dessen" / "shelf.tsv");
+  fs::create_directory(root / ".dessen" / "shelf.tsv");
+  dessen::DesktopServices folder(root.string());
+  assert(!folder.readHostData(error) && error.find("shelf.tsv: not a file") != std::string::npos);
+  fs::remove_all(root);
+}
+
+// DESSEN_COVERS' fake covers are the widest an app takes: 3:4, as tall as
+// asked, refused when they do not fit.
+static void testFakeCovers() {
+  dessen::DesktopServices services("");
+  uint8_t cover[1024];
+  assert(services.bookCover("/books/dune.epub", 92, cover, sizeof cover) == 0);
+  services.fakeCovers = true;
+  assert(services.bookCover("/books/dune.epub", 92, cover, sizeof cover) == 4 + 9 * 92);
+  assert((cover[0] | cover[1] << 8) == 69 && (cover[2] | cover[3] << 8) == 92);
+  assert(services.bookCover("/books/dune.epub", 200, cover, sizeof cover) == DSN_ERR_TOO_BIG);
 }
 
 static void testHome(const char* path) {
@@ -343,8 +559,114 @@ static void testManifest() {
   assert(parseRequires(R"({"requires":["stylus"]})", needs) && !meets(needs, true, true, true));
 }
 
+// Keeps what the binding handed netStart, fetchStart or textInputStart, the
+// request taken apart as a host takes it, and answers with `reply`.
+struct Recorder : dessen::Services {
+  std::string method, url, dest, prompt;
+  std::vector<std::pair<std::string, std::string>> headers;
+  uint32_t cap = 0, bodyLen = 0;
+  int nets = 0, fetches = 0, inputs = 0, reply = 7;
+  void keep(const char* request, uint32_t len) {
+    method = request;
+    const char* at = request + method.size() + 1;
+    url = at;
+    at += url.size() + 1;
+    headers.clear();
+    while (*at) {
+      const char* value = at + strlen(at) + 1;
+      headers.emplace_back(at, value);
+      at = value + strlen(value) + 1;
+    }
+    assert(at + 1 == request + len);  // the length covers the layout, its last NUL included
+  }
+  int netStart(const char* request, uint32_t len, const uint8_t*, uint32_t bn, uint8_t*, uint32_t) override {
+    nets++;
+    keep(request, len);
+    bodyLen = bn;
+    return reply;
+  }
+  int fetchStart(const char* request, uint32_t len, const char* path) override {
+    fetches++;
+    keep(request, len);
+    dest = path;
+    return reply;
+  }
+  int textInputStart(const char* label, char*, uint32_t room) override {
+    inputs++;
+    prompt = label, cap = room;
+    return reply;
+  }
+};
+
+// text_input opens the firmware's keyboard with the app's prompt and room.
+static void testTextInput() {
+  Recorder rec;
+  dessen::FreeInkHost host;
+  host.setServices(&rec);
+  uint8_t out[4] = {};
+  host.beginTextInput("Name", out, sizeof out);
+  assert(rec.prompt == "Name" && rec.cap == 4 && rec.inputs == 1 && host.exitCode() == 7);
+}
+
+// The binding checks a request once, by one set of rules, and hands the host
+// its parts: net_request takes GET, POST or PUT, fetch_to_sd only GET.
+static void testRequests() {
+  Recorder rec;
+  dessen::FreeInkHost host;
+  host.setServices(&rec);
+  const auto bytes = [](const std::string& part) { return reinterpret_cast<const uint8_t*>(part.data()); };
+  const auto size = [](const std::string& part) { return static_cast<uint32_t>(part.size()); };
+  const auto send = [&](const std::string& text, const std::string& body = "") {
+    uint8_t resp[8];
+    host.beginNet(bytes(text), size(text), bytes(body), size(body), resp, sizeof resp);
+    return host.exitCode();  // x[10], the call's result
+  };
+  const auto fetch = [&](const std::string& text, const std::string& dest = "/b") {
+    host.beginFetch(bytes(text), size(text), bytes(dest), size(dest));
+    return host.exitCode();
+  };
+  using Pairs = std::vector<std::pair<std::string, std::string>>;
+  assert(send("POST https://a.test/token\r\nAuthorization: Bearer t\r\nX-Two:\t two\r\nEmpty:\r\n\r\n", "a=1") == 7);
+  assert(rec.method == "POST" && rec.url == "https://a.test/token" && rec.bodyLen == 3);
+  assert((rec.headers == Pairs{{"Authorization", "Bearer t"}, {"X-Two", "two"}, {"Empty", ""}}));
+  assert(send("GET https://a.test/x") == 7 && rec.method == "GET" && rec.url == "https://a.test/x");
+  assert(rec.headers.empty());
+  assert(send("PUT https://a.test/y\nAccept: */*\n") == 7 && rec.method == "PUT" && (rec.headers == Pairs{{"Accept", "*/*"}}));
+  assert(send("GET https://a.test/y\nContent: a\nHos: b\n") == 7);  // only the four whole names are refused
+  assert((rec.headers == Pairs{{"Content", "a"}, {"Hos", "b"}}));
+  const int nets = rec.nets;
+  for (const char* bad : {"DELETE https://a.test/x", "GET", "GET ", "get https://a.test/x", "GET https://a.test/ x",
+                          "GET https://a.test/\x7f", "GET https://a.test/x\nHost: a.test",
+                          "GET https://a.test/x\nhOsT: a",
+                          "GET https://a.test/x\nConnection: close", "GET https://a.test/x\nContent-Length: 3",
+                          "GET https://a.test/x\nTransfer-Encoding: chunked", "GET https://a.test/x\nNo colon",
+                          "GET https://a.test/x\n: empty name", "GET https://a.test/x\nTwo words: x",
+                          "GET https://a.test/x\nA: bell\x07", "GET https://a.test/x\n\nA: after a blank line"}) {
+    assert(send(bad) == DSN_ERR_INVALID);
+    assert(fetch(bad) == DSN_ERR_INVALID);
+  }
+  assert(send(std::string("GET https://a.test/x\0", 21)) == DSN_ERR_INVALID);
+  assert(send("GET https://a.test/" + std::string(1006, 'p')) == DSN_ERR_INVALID);  // 1025 bytes
+  assert(rec.nets == nets && rec.fetches == 0);
+  assert(send("GET https://a.test/" + std::string(1005, 'p')) == 7 && rec.nets == nets + 1);  // 1024
+
+  // fetch_to_sd: the same layout, a GET only, a checked dest; the host's
+  // answer (DSN_ERR_DENIED for a 401 or 403, DSN_ERR_CANCELLED) is the app's.
+  assert(fetch("GET https://a.test/book\r\nAuthorization: Basic dTpw\r\n", "/books/b.epub") == 7);
+  assert(rec.fetches == 1 && rec.method == "GET" && rec.url == "https://a.test/book" && rec.dest == "/books/b.epub");
+  assert((rec.headers == Pairs{{"Authorization", "Basic dTpw"}}));
+  for (const char* other : {"POST https://a.test/x", "PUT https://a.test/x"}) assert(fetch(other) == DSN_ERR_INVALID);
+  assert(fetch("GET https://a.test/x", "/../x") == DSN_ERR_INVALID && fetch("GET https://a.test/x", "b") == DSN_ERR_INVALID);
+  assert(fetch("GET https://a.test/" + std::string(1006, 'p')) == DSN_ERR_INVALID && rec.fetches == 1);
+  assert(fetch("GET https://a.test/" + std::string(1005, 'p')) == 7 && rec.fetches == 2);
+  for (const int reply : {DSN_ERR_DENIED, DSN_ERR_CANCELLED, DSN_ERR_IO, 19}) {
+    rec.reply = reply;
+    assert(fetch("GET https://a.test/x") == reply);
+  }
+}
+
 int main(int argc, char** argv) {
-  assert(argc == 9);
+  assert(argc == 10);
   DeviceContext screen;
   screen.width = 480, screen.height = 800;
   TraceTarget target;
@@ -356,11 +678,17 @@ int main(int argc, char** argv) {
   assert(host.step(target, screen, none) == dessen::State::Running); // yielded at refresh
   assert(host.takeRefreshRequest() && !host.takeRefreshRequest());
   assert(host.step(target, screen, none) == dessen::State::Waiting);
-  assert((target.ops == std::vector<std::string>{"fill 0,0 480x800 c1", "text 40,60 Hello from dessen",
-                                                 "text 40,100 Press any button"}));
+  assert((drawn(target.ops) == std::vector<std::string>{"fill 0,0 480x800 c1", "text 40,60 Hello from dessen",
+                                                        "text 40,100 Press any button"}));
+  // Each step draws under a clip of the safe area, put back after it; clear
+  // lifts it to wipe the whole panel.
+  assert((target.ops == std::vector<std::string>{"clip 0,0 480x800", "clip 0,0 32767x32767", "fill 0,0 480x800 c1",
+                                                 "clip 0,0 480x800", "text 40,60 Hello from dessen",
+                                                 "text 40,100 Press any button", "clip 0,0 32767x32767",
+                                                 "clip 0,0 480x800", "clip 0,0 32767x32767"}));
   const uint64_t idle = host.vm().icount;
   assert(host.step(target, screen, none) == dessen::State::Waiting); // no input: nothing runs
-  assert(host.vm().icount == idle && target.ops.size() == 3);
+  assert(host.vm().icount == idle && target.ops.size() == 9);
 
   InputSnapshot back;
   back.back = true;
@@ -460,57 +788,27 @@ int main(int argc, char** argv) {
         if (std::equal(run.begin(), run.end(), target.ops.begin() + static_cast<long>(i))) return true;
       return false;
     };
-    const std::string back = "clip 0,0 32767x32767";
+    // Every step draws under a clip of the safe area: a target that clips is
+    // handed each shape whole, cut only 1,024 px outside the safe area so no
+    // SDK loop walks a 32767-wide rect; a point more than 8,192 px out (the
+    // triangle and line to y = 32767 and 9000) draws nothing.
+    assert(!shows("triangle 0,0 10,0") && !shows("line -10,0"));
     if (can) {
-      // A target that clips gets the shape under a clip of what shows, cut a
-      // little outside the safe area: past the reach of its curve and stroke
-      // (twice the radius, plus the stroke, plus 2), so what shows is the
-      // whole shape's, and the SDK never walks far off the panel. A line is
-      // cut half its brush plus 2 out, rounded to nearest from its own ends;
-      // a triangle 4 out, as a fan.
-      assert(follows({"clip 0,0 40x40", "stroke -5,-5 45x45 w3", back}));
-      assert(follows({"clip 0,0 480x800", "line -3,-2 - 482,748 w2", back}));
-      assert(follows({"clip 0,100 50x40", "fill -10,100 60x40 c4 r8", back}));
-      assert(follows({"clip 450,200 30x40", "stroke 450,200 50x40 w2 r8", back}));
-      assert(follows({"clip 0,0 480x800", "triangle -4,300 40,300 0,360", "triangle -4,300 0,360 -4,354", back}));
-    } else {
-      // One that cannot gets the host's own cuts: a line cut where its brush
-      // stays inside, not bent; no rounded corner on a cut edge (k10: right
-      // ones only); a stroke as the sides that show, with no false side along
-      // the cut; a triangle as the polygon left, with no sliver.
-      assert(follows({"triangle 100,10 140,60 60,60", "line 1,4 - 478,742 w2", "fill 0,100 50x40 c4 r8 k10"}));
-      assert(follows({"fill 0,37 40x3 c4", "fill 37,0 3x37 c4", "triangle 100,10 140,60 60,60"}));
-      assert(follows({"fill 450,200 30x2 c4", "fill 450,238 30x2 c4", "fill 450,202 2x36 c4",
-                      "triangle 0,300 40,300 0,360", "fill 10,400 6x6 c4"}));
-    }
-    assert(shows("fill 10,400 6x6 c4")); // as wide as half a side: filled
-    // Hostile sizes end, and draw their visible part: a corner at 32767 is
-    // cut to the panel (4 out, under a clip), a 32767-wide fill walks the
-    // panel and its reach, not a billion pixels, and two huge shapes whose
-    // right or bottom once wrapped to nothing are drawn.
-    if (can) {
-      assert(follows({"clip 0,0 480x800", "line -3,279 - 10,798 w2", back, "clip 0,0 480x800", "triangle 0,0 10,0 10,803",
-                      "triangle 0,0 10,803 0,803", back}));
-      assert(follows({"clip 0,0 480x767", "fill -4,-4 488x771 c4 r1", back}));
-      assert(follows({"clip 10,300 40x500", "fill 10,300 40x510 c4 r4", back}));
-      assert(follows({"clip 400,10 80x100", "stroke 400,10 85x100 w3", back}));
+      assert(host.exitCode() == 0);
+      assert(follows({"clip 0,0 480x800", "clip 0,0 32767x32767", "fill 0,0 480x800 c1", "clip 0,0 480x800"}));
+      assert(follows({"stroke -20,-20 60x60 w3", "triangle 100,10 140,60 60,60", "line -5,-5 - 580,900 w2",
+                      "fill -10,100 60x40 c4 r8", "triangle -40,300 40,300 0,360", "fill -1024,-1024 1791x1791 c4 r1",
+                      "stroke 400,10 1104x100 w3"}));
       // Under the app's clip, a crossing shape is clipped to both, and the
-      // app's clip is what comes back.
-      assert(follows({"clip 100,100 50x50", "clip 100,100 50x50", "fill -10,0 200x200 c4 r4", "clip 100,100 50x50"}));
+      // step's clip is what comes back.
+      assert(follows({"clip 100,100 50x50", "fill -10,0 200x200 c4 r4", "clip 0,0 480x800"}));
     } else {
-      assert(follows({"line 1,439 - 10,798 w2", "triangle 0,0 10,0 10,799", "triangle 0,0 10,799 0,799", "fill 0,0 480x767 c4 r1 k0",
-                      "fill 10,300 40x500 c4 r4 k3", "fill 400,10 80x3 c4"}));
-    }
-    // Nothing the target is handed lies far off the panel.
-    for (const auto& op : target.ops) {
-      if (op.rfind("clip", 0) == 0) continue;
-      long n = 0;
-      for (const char* c = op.c_str(); *c; c++)
-        if ((*c == '-' && isdigit(c[1])) || (isdigit(*c) && (c == op.c_str() || !isdigit(c[-1])))) {
-          n = strtol(c, nullptr, 10);
-          assert(n > -64 && n < 1000);
-          while (c[1] && isdigit(c[1])) c++;
-        }
+      // A target that cannot clip draws only what lies inside the safe area:
+      // every shape across its edge is left out, never drawn past it, and a
+      // bitmap across it is refused (-1), which drawtest's check 32 reports.
+      assert(host.exitCode() == 32);
+      assert((target.ops == std::vector<std::string>{"fill 0,0 480x800 c1", "fill 10,10 50x30 c4 r6",
+                                                     "triangle 100,10 140,60 60,60"}));
     }
   }
   target.canClip = true, target.recordLines = false;
@@ -519,26 +817,22 @@ int main(int argc, char** argv) {
   target.lines = 0;
   while (host.step(target, screen, none) == dessen::State::Running) {}
   assert(host.state() == dessen::State::Exited && host.exitCode() == 0);
-  assert(shows("fill 10,10 50x30 c4 r6") && shows("stroke -5,-5 45x45 w3") && shows("triangle 100,10"));
-  assert(shows("text 0,100 wrapped and centred") && shows("bitmap 200,10 8x8 src 8x8") && target.lines == 2);
+  assert(shows("fill 10,10 50x30 c4 r6") && shows("stroke -20,-20 60x60 w3") && shows("triangle 100,10"));
+  assert(shows("text 0,100 wrapped and centred") && shows("bitmap 200,10 8x8 src 8x8") && target.lines == 1);
   // set_clip: clipped to the safe area, the scrim dithers, a negative width
-  // lifts the clip, an off-screen one is empty, and the firmware's clip is
-  // back once the app stops.
+  // lifts the clip back to the safe area, an off-screen one is empty, and the
+  // firmware's clip is back once the app stops.
   {
     const auto at = [&](const char* op) {
       for (size_t i = 0; i < target.ops.size(); i++) if (target.ops[i] == op) return static_cast<int>(i);
       return -1;
     };
     const int set = at("clip 20,20 100x50"), scrim = at("fill 0,0 480x800 c2 d"), none = at("clip 0,0 0x0");
-    assert(set >= 0 && scrim == set + 1 && target.ops[scrim + 1] == "clip 0,0 32767x32767" && none > scrim);
+    assert(set >= 0 && scrim == set + 1 && target.ops[scrim + 1] == "clip 0,0 480x800" && none > scrim);
     assert(target.ops.back() == "clip 0,0 32767x32767" && target.clip_.width == 32767);
   }
 
-  // Grey hairlines: FreeInk's light gray inks even columns of even rows only,
-  // so drawtest's grey lines on row 781, column 261 and (rounded) row 793
-  // would draw nothing. Drawn through FreeInk's own framebuffer target, each
-  // shows as every other pixel, where x + y is odd, and nothing beside it;
-  // drawn over black (row 701), it replaces what was there, as a fill does.
+  // drawtest's picture, drawn through FreeInk's own framebuffer target.
   {
     Snapshot picture(480, 800);
     target.also = &picture.target;
@@ -547,14 +841,26 @@ int main(int argc, char** argv) {
     target.also = nullptr;
     assert(host.state() == dessen::State::Exited && host.exitCode() == 0);
     const auto inked = [&](int x, int y) { return !(picture.fb[y * picture.rowBytes + x / 8] & (0x80 >> (x % 8))); };
-    assert(inked(35, 25) && !inked(200, 775)); // drawtest's huge black fill, and the paper under it
-    for (int i = 0; i < 100; i++) {
-      assert(inked(150 + i, 781) == ((150 + i + 781) % 2 == 1) && !inked(150 + i, 780) && !inked(150 + i, 782));
-      assert(inked(150 + i, 793) == ((150 + i + 793) % 2 == 1) && !inked(150 + i, 792) && !inked(150 + i, 794));
-      assert(inked(150 + i, 701) == ((150 + i + 701) % 2 == 1) && inked(150 + i, 700) && inked(150 + i, 702));
-    }
-    for (int i = 0; i < 25; i++)
-      assert(inked(261, 771 + i) == ((261 + 771 + i) % 2 == 1) && !inked(260, 771 + i) && !inked(262, 771 + i));
+    assert(inked(35, 25) && !inked(200, 775)); // drawtest's huge black fill, cut at y 767, and the paper under it
+    // drawtest's bitmaps across the right and bottom edges, a turned stretch
+    // and a turned centred one, are the pixels FreeInk's sampler draws for
+    // their full rects.
+    static const uint8_t smiley[8] = {0x3c, 0x42, 0xa5, 0x81, 0xa5, 0x99, 0x42, 0x3c};
+    Snapshot sdk(480, 800);
+    freeink::ui::BitmapRef face;
+    face.data = smiley, face.width = 8, face.height = 8, face.progmem = false;
+    face.format = freeink::ui::BitmapFormat::Mask1;
+    sdk.target.bitmap(freeink::ui::Rect{440, 768, 96, 24}, face, freeink::ui::BitmapMode::Stretch,
+                      freeink::ui::Paint::solid(freeink::ui::Color::Black), freeink::ui::Rotation::CW90);
+    face.format = freeink::ui::BitmapFormat::BW1;
+    sdk.target.bitmap(freeink::ui::Rect{300, 794, 20, 12}, face, freeink::ui::BitmapMode::Center,
+                      freeink::ui::Paint::solid(freeink::ui::Color::Black), freeink::ui::Rotation::R180);
+    const auto sdkInked = [&](int x, int y) { return !(sdk.fb[y * sdk.rowBytes + x / 8] & (0x80 >> (x % 8))); };
+    int ink = 0;
+    for (int y = 768; y < 800; y++)
+      for (int x = 290; x < 480; x++)
+        if (x < 330 || x >= 440) assert(inked(x, y) == sdkInked(x, y)), ink += inked(x, y);
+    assert(ink > 100);
   }
 
   // Safe area: with bezel insets the app's (0,0) moves inside them, clear
@@ -564,8 +870,9 @@ int main(int argc, char** argv) {
   assert(host.load(mem, readApp(argv[1]), sizeof mem));
   target.ops.clear();
   while (host.step(target, bezel, none) == dessen::State::Running) {}
-  assert((target.ops == std::vector<std::string>{"fill 0,0 480x800 c1", "text 80,70 Hello from dessen",
-                                                 "text 80,110 Press any button"}));
+  assert((drawn(target.ops) == std::vector<std::string>{"fill 0,0 480x800 c1", "text 80,70 Hello from dessen",
+                                                        "text 80,110 Press any button"}));
+  assert(target.ops[0] == "clip 40,10 420x760" && target.ops[1] == "clip 0,0 32767x32767");
   InputSnapshot edge;
   edge.touchReleased = true;
   edge.touchX = 5; // on the bezel: not delivered
@@ -584,9 +891,9 @@ int main(int argc, char** argv) {
   while (host.step(target, bezel, none) == dessen::State::Running) {}
   assert(host.state() == dessen::State::Exited && host.exitCode() == 0);
   assert(shows("clip 60,30 100x50") && !shows(" w1"));
-  // A crossing shape is cut and clipped in panel coordinates: the safe area
-  // starts at 40,10, so the stroke at app -20,-20 is trimmed to app -5,-5.
-  assert(shows("clip 40,10 40x40") && shows("stroke 35,5 45x45 w3"));
+  // A crossing shape is placed in panel coordinates, whole, under the step's
+  // clip of the safe area (from 40,10): the stroke at app -20,-20.
+  assert(shows("clip 40,10 420x760") && shows("stroke 20,-10 60x60 w3"));
 
   // Button hints are the host's: dsn_device reports how much of its band
   // falls inside the app's area (40 px, less the 30 px bezel under it), and
@@ -625,7 +932,16 @@ int main(int argc, char** argv) {
     for (const std::string& op : target.ops)
       if (op.rfind("describe ", 0) == 0) reports.push_back(op);
     assert((reports == std::vector<std::string>{"describe 10,10 50x30 button style=prominent note=a%20b%7Cc%25 | Go",
-                                                "describe 0,400 40x20 rule | ", "describe 10,60 40x20 text | Hi"}));
+                                                "describe 0,400 40x20 rule | ", "describe 10,60 40x20 text | Hi",
+                                                "describe 0,0 10x10 board psram=0 | "}));
+    // dsn_device's has_psram is the host's answer: none until it says so.
+    host.setPsram(true);
+    assert(host.load(mem, readApp(argv[6]), sizeof mem));
+    target.ops.clear();
+    while (host.step(target, screen, none) == dessen::State::Running) {}
+    assert(host.state() == dessen::State::Exited && host.exitCode() == 0);
+    assert(std::find(target.ops.begin(), target.ops.end(), "describe 0,0 10x10 board psram=1 | ") != target.ops.end());
+    host.setPsram(false);
     host.setServices(nullptr);
     testDescribe(described);
   }
@@ -640,14 +956,61 @@ int main(int argc, char** argv) {
   assert(static_cast<uint32_t>(host.exitCode()) == (DSN_EV_PREV | DSN_EV_SIDEWAYS));
   assert(DSN_EV_TYPE(static_cast<uint32_t>(host.exitCode())) == DSN_EV_PREV);
 
+  // A held Confirm carries DSN_EV_HELD, once: the next Confirm is plain, and
+  // a mark before any other key is dropped with that step.
+  InputSnapshot confirm;
+  confirm.confirm = true;
+  for (const bool held : {true, false}) {
+    assert(host.load(mem, readApp(argv[1]), sizeof mem));
+    while (host.step(target, screen, none) == dessen::State::Running) {}
+    if (held) host.markHeld();
+    assert(host.step(target, screen, confirm) == dessen::State::Exited);
+    const uint32_t ev = static_cast<uint32_t>(host.exitCode());
+    assert(ev == (held ? (DSN_EV_CONFIRM | DSN_EV_HELD) : DSN_EV_CONFIRM));
+    assert(DSN_EV_TYPE(ev) == DSN_EV_CONFIRM);
+  }
+  assert(host.load(mem, readApp(argv[1]), sizeof mem));
+  while (host.step(target, screen, none) == dessen::State::Running) {}
+  host.markHeld();
+  assert(host.step(target, screen, left) == dessen::State::Exited);
+  assert(static_cast<uint32_t>(host.exitCode()) == DSN_EV_PREV);
+
+  // The panic call: the text's first DSN_PANIC_TEXT_MAX bytes, not cut
+  // inside a UTF-8 character, control bytes as spaces; it ends the app with
+  // DSN_EXIT_PANIC, and the next load forgets it.
+  {
+    const auto text = [](const char* bytes) { return reinterpret_cast<const uint8_t*>(bytes); };
+    assert(host.load(mem, readApp(argv[1]), sizeof mem));
+    assert(host.panicMessage()[0] == '\0');
+    const char why[] = "bad\nstate\x7f at src/main.rs:12:5";
+    assert(host.panicked(text(why), sizeof why - 1) == 1); // kExit
+    assert(host.exitCode() == DSN_EXIT_PANIC);
+    assert(strcmp(host.panicMessage(), "bad state  at src/main.rs:12:5") == 0);
+    host.panicked(text(""), 0);
+    assert(strcmp(host.panicMessage(), "no message") == 0);
+    // All but one byte of 'x' then "é": the cut would split it, so it drops.
+    std::string message(DSN_PANIC_TEXT_MAX - 1, 'x');
+    message += "\xC3\xA9 and more";
+    host.panicked(text(message.data()), static_cast<uint32_t>(message.size()));
+    assert(host.panicMessage() == std::string(DSN_PANIC_TEXT_MAX - 1, 'x'));
+    assert(host.load(mem, readApp(argv[1]), sizeof mem));
+    assert(host.panicMessage()[0] == '\0');
+  }
+
   // A truncated or garbage image is rejected.
   mem[0] ^= 0xff;
   assert(!host.load(mem, 16, sizeof mem));
 
   testAsync(argv[7]); // kBusy parking/poll path
+  testBackAndConvert(argv[6]);
+  testImageDraw(argv[9]);
   testPkcs12();       // PKCS#12 parse + blob layout
   testDesktopStorage();
+  testRequests();
+  testTextInput();
   testHome(argv[8]);
+  testShelfFile();
+  testFakeCovers();
   testManifest();
 
   puts("freeink binding: PASS");

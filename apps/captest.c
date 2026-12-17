@@ -1,6 +1,8 @@
 // Exercises the capability calls from inside the VM against the desktop
-// services. Exits 0 on pass, or the number of the first failed check. The host
-// test (freeink/test_host.cpp) runs this with a tmp fs root and asserts exit 0.
+// services, and the SDK layer's paths, bounded cache, dsn_require and dsn_panic. Returns the
+// number of the first failed check; on a pass it waits for an event (the
+// runner then ends with 0), and a Back panics. `make test` runs it with a tmp
+// fs root holding the app's folder, /app.
 #include "dessen.h"
 
 static int eq(const unsigned char *a, const unsigned char *b, int n) {
@@ -15,7 +17,81 @@ static void fill(unsigned char *p, int n, unsigned seed) {
 #define CHECK(n, cond) \
   if (!(cond)) return n
 
+static int same(const char *a, const char *b) {
+  while (*a && *a == *b) a++, b++;
+  return *a == *b;
+}
+// Puts key in the cache "pics" of `slots` and writes its file: the path's length.
+static int cached(int slots, const char *key, char *path) {
+  int n = dsn_cache_put("pics", slots, key, path, 64);
+  return n > 0 && dsn_fs_write(path, n, key, dsn__len(key)) == 0 ? n : -1;
+}
+static int hit(int slots, const char *key) {
+  char path[64];
+  return dsn_cache_get("pics", slots, key, path, sizeof path) > 0;
+}
+// The bounded cache (the SDK layer), in /app: the first failed check, or 0.
+static int cache_checks(void) {
+  char path[64], listing[512];
+  // A damaged index is an empty cache (and starts each run afresh).
+  CHECK(60, dsn_fs_write("/app/cache-pics.index", 21, "x", 1) == 0);
+  CHECK(61, dsn_cache_get("pics", 3, "a", path, sizeof path) == 0);
+  CHECK(62, cached(3, "a", path) == 17 && same(path, "/app/cache-pics-0"));
+  CHECK(63, dsn_cache_get("pics", 3, "a", path, sizeof path) == 17 && same(path, "/app/cache-pics-0"));
+  // Filled, "a" used again, then "d": "b", the least recently used, makes room.
+  CHECK(64, cached(3, "b", path) > 0 && cached(3, "c", path) > 0 && hit(3, "a"));
+  CHECK(65, cached(3, "d", path) > 0 && same(path, "/app/cache-pics-1"));
+  CHECK(66, !hit(3, "b") && hit(3, "a") && hit(3, "c") && hit(3, "d"));
+  // Many more keys: never more files than slots.
+  for (char key[] = "k0"; key[1] <= '9'; key[1]++) CHECK(67, cached(3, key, path) > 0);
+  int n = dsn_fs_list("/app", 4, listing, sizeof listing - 1), files = 0;
+  CHECK(68, n > 0);
+  listing[n] = 0;
+  for (const char *line = listing; *line;) {
+    int i = 0;
+    while ("cache-pics-"[i] && line[i] == "cache-pics-"[i]) i++;
+    files += !"cache-pics-"[i];
+    while (*line && *line++ != '\n') {}
+  }
+  CHECK(69, files == 3 && hit(3, "k9") && hit(3, "k8") && hit(3, "k7") && !hit(3, "k6"));
+  // A slot file deleted by hand is a miss, and its slot is free again: the
+  // next key takes it and evicts nothing.
+  CHECK(70, dsn_cache_get("pics", 3, "k8", path, sizeof path) == 17 && dsn_fs_delete(path, 17) == 0);
+  CHECK(71, !hit(3, "k8") && cached(3, "e", path) > 0 && hit(3, "k9") && hit(3, "k7"));
+  // remove: the key and its file go.
+  CHECK(72, dsn_cache_get("pics", 3, "e", path, sizeof path) == 17 && dsn_cache_remove("pics", 3, "e", listing, sizeof listing) == 0);
+  CHECK(73, !hit(3, "e") && dsn_fs_read(path, 17, listing, sizeof listing) == DSN_ERR_IO);
+  // A short index is empty too.
+  CHECK(74, dsn_fs_write("/app/cache-pics.index", 21, "\1\1\1", 3) == 0 && !hit(3, "k9"));
+  // Fewer slots: the keys in slots past them go, with their files.
+  CHECK(75, cached(3, "a", path) > 0 && cached(3, "b", path) > 0 && cached(3, "c", path) == 17 && same(path, "/app/cache-pics-2"));
+  CHECK(76, !hit(2, "c") && hit(2, "a") && hit(2, "b") && dsn_fs_read(path, 17, listing, sizeof listing) == DSN_ERR_IO);
+  CHECK(77, cached(2, "d", path) > 0 && !hit(2, "a") && hit(2, "b") && hit(2, "d"));
+  // An index holding a key twice (damaged) keeps its last entry, as the Rust
+  // layer does: a hit is that entry's file, and once removed, the key is gone.
+  unsigned char twice[] = {1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+  unsigned hash = 0x811c9dc5u;
+  for (const char *k = "z"; *k; k++) hash = (hash ^ (unsigned char)*k) * 0x01000193u;
+  for (int i = 0; i < 4; i++) twice[1 + i] = twice[6 + i] = (unsigned char)(hash >> 8 * i);
+  CHECK(84, dsn_fs_write("/app/cache-pics.index", 21, twice, sizeof twice) == 0);
+  CHECK(85, dsn_fs_write("/app/cache-pics-0", 17, "0", 1) == 0 && dsn_fs_write("/app/cache-pics-1", 17, "1", 1) == 0);
+  CHECK(86, dsn_cache_get("pics", 3, "z", path, sizeof path) == 17 && same(path, "/app/cache-pics-1"));
+  CHECK(87, dsn_cache_remove("pics", 3, "z", listing, sizeof listing) == 0 && !hit(3, "z"));
+  // Names refused as dsn_cache_path's; the slot count taken as 1 to 64.
+  CHECK(78, dsn_cache_get("", 3, "a", path, sizeof path) == DSN_ERR_INVALID);
+  CHECK(79, dsn_cache_put("a/b", 3, "a", path, sizeof path) == DSN_ERR_INVALID);
+  CHECK(80, dsn_cache_put("pics", 3, "a", path, 16) == DSN_ERR_TOO_BIG);
+  CHECK(81, dsn_cache_put("wide", 99, "a", path, sizeof path) > 0 && dsn_cache_put("one", 0, "a", path, sizeof path) > 0);
+  CHECK(82, dsn_cache_put("one", 0, "b", path, sizeof path) == 16 && same(path, "/app/cache-one-0"));
+  CHECK(83, dsn_cache_get("one", 1, "a", path, sizeof path) == 0);
+  return 0;
+}
+
 int main(void) {
+  // --- what the board must have (the SDK layer): keys and PSRAM. The suite
+  // runs it with DESSEN_PSRAM=1, then without, where it must end with 103.
+  dsn_require(DSN_NEED_BUTTONS | DSN_NEED_PSRAM);
+
   // --- core ---
   CHECK(1, dsn_time() > 1000000000u);               // a real clock, past 2001
   unsigned char r1[16], r2[16];
@@ -41,6 +117,19 @@ int main(void) {
   CHECK(9, dsn_fs_delete("/captest.bin", 12) == 0);
   CHECK(10, dsn_fs_read("/captest.bin", 12, back, sizeof back) == DSN_ERR_IO);
   CHECK(11, dsn_fs_read("/../escape", 10, back, sizeof back) == DSN_ERR_INVALID); // path rules
+
+  // --- the app's own files (the SDK layer), flat in its folder: /app here ---
+  char path[32];
+  CHECK(41, dsn_config_path("settings", path, sizeof path) == 13 && eq((const unsigned char *)path, (const unsigned char *)"/app/settings", 14));
+  CHECK(42, dsn_cache_path("cover.png", path, sizeof path) == 20 && eq((const unsigned char *)path, (const unsigned char *)"/app/cache-cover.png", 21));
+  CHECK(43, dsn_config_path("", path, sizeof path) == DSN_ERR_INVALID);
+  CHECK(44, dsn_cache_path("a/b", path, sizeof path) == DSN_ERR_INVALID);
+  CHECK(45, dsn_config_path("settings", path, 13) == DSN_ERR_TOO_BIG);  // the NUL too
+  CHECK(46, dsn_config_path("settings", path, 14) == 13);
+  CHECK(47, dsn_fs_write(path, 13, payload, 4) == 0 && dsn_fs_read(path, 13, back, sizeof back) == 4);
+  CHECK(48, dsn_fs_delete(path, 13) == 0);
+  int failed = cache_checks();
+  if (failed) return failed;
 
   // --- hash: SHA-256("abc") known answer ---
   static const unsigned char abc_sha256[32] = {
@@ -95,5 +184,9 @@ int main(void) {
 
   // --- keystore ---
   CHECK(33, dsn_keystore("/book.epub", 10, secret, 16, 0) == 0);
+
+  // All passed. A Back now panics, through the SDK layer's dsn_panic: exit
+  // 112, with the text in /app/crash_report.txt. Without input the run ends here.
+  if (DSN_EV_TYPE(dsn_wait_event()) == DSN_EV_BACK) dsn_panic("captest stopped", 15);
   return 0;
 }

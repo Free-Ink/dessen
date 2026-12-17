@@ -5,10 +5,9 @@ board they sit on, the marks that show state. It is written for an agent that
 has to produce good-looking, legible, cheap-to-draw pictures in code, without
 an artist and without bitmaps.
 
-Everything here was learned building Book Nook
-([`apps/xpui/nook/src/paint.rs`](https://github.com/Free-Ink/dessen-apps/blob/main/apps/xpui/nook/src/paint.rs) in dessen-apps), which is the
-worked example at the end. The rules are general; the plants and books are
-only where they were found.
+Everything here was learned building a small puzzle game set on a
+bookcase, which is the worked example at the end. The rules are general;
+the plants and books are only where they were found.
 
 The style in one sentence: **solid ink shapes built from a few rounded and
 pointed primitives, layered back to front with a thin paper edge between
@@ -45,9 +44,9 @@ roles. The role sets how loud it is.
 Rules that follow from the roles:
 
 - **A piece must never look like a fixture or like decoration.** If the player
-  can place plants, nothing else on the board may look like a plant. (Book
-  Nook once had a decorative vase beside the books; it read as a placed
-  piece and had to go.)
+  can place plants, nothing else on the board may look like a plant. (One game
+  once had a decorative vase beside the books; it read as a placed piece and
+  had to go.)
 - **Empty is empty.** A free cell is paper, perhaps a shadow. No ornament.
 - **Structure recedes.** If the grid is the first thing you see, it is too
   heavy.
@@ -225,8 +224,9 @@ Inverted text (`DSN_TEXT_INVERTED`) gives paper digits on an ink plaque.
   paper flash and ghost.
 - **Keep ink in shapes and type.** No large black panels, no inverted
   screens.
-- **Count draw calls.** Each one crosses into the host. Book Nook's whole
-  screen is about 500 calls empty and 800 full; one plant is 30 to 70. Aim
+- **Count draw calls.** Each one crosses into the host. The bookcase
+  puzzle's whole screen is about 700 calls empty (800 with a focus ring) and 970 solved; one
+  plant is 30 to 70. Aim
   for tens per piece and under a thousand per screen.
 - **Prefer one big primitive to a loop of small ones.** Two triangles, not a
   row of one-pixel rectangles per scanline. A rounded box, not a stack of
@@ -319,11 +319,10 @@ Render it and look, every round:
 - [ ] Tens of calls per piece, under a thousand per screen; sizes measured.
 - [ ] Looked at in the simulator, at the smallest size, next to its siblings.
 
-## Worked example: Book Nook
+## Worked example: a bookcase puzzle
 
-How the rules land in one game. The code is
-[`apps/xpui/nook/src/paint.rs`](https://github.com/Free-Ink/dessen-apps/blob/main/apps/xpui/nook/src/paint.rs) (dessen-apps); read it for
-the exact proportions.
+How the rules land in one game, where plants are placed in the cubbies of a
+bookcase.
 
 - **Roles.** Plants are the pieces, books are the fixtures, the bookcase is
   the structure, and the number plaques, `!` badges and crosses are the
@@ -345,5 +344,5 @@ the exact proportions.
   depth; a paper back so ink objects have a clean ground.
 - **Marks.** Number plaques go outlined, solid, grey as a row fills; a plant
   touching another gets the `!` badge; a crossed-out cubby gets a small cross.
-- **Cost.** About 500 draw calls for the empty case and 30 to 70 per plant, in
-  an app that asks for under 45 KB.
+- **Cost.** About 700 draw calls for the empty case and 30 to 70 per plant, in
+  an app that asks for about 62 KB.

@@ -17,8 +17,8 @@ This guide gets you from nothing to an app running on a real reader.
   direct hardware access: no GPIO, no Wi-Fi radio, no flash. Capabilities exist
   only where the firmware chose to expose one.
 - It is **not** a firmware image, a plugin.js browser script, or a Lua script.
-  It is compiled C (or Rust/Zig — anything that targets bare RV32IM), linked
-  against the dessen SDK in [`sdk/`](../sdk).
+  It is compiled C (or Rust/Zig — anything that targets bare RV32IM, or
+  RV32IMC on a VM built for it), linked against the dessen SDK in [`sdk/`](../sdk).
 
 If you have not already, skim the four example apps in [`apps/`](../apps):
 `hello.c` (minimum), `dice.c` (drawing + random), `lightsout.c` (grid + touch),
@@ -70,8 +70,13 @@ The desktop runner prints each drawing call and reads a key from stdin as an
 event: `c` confirm, `b` back, `p` prev, `n` next. The desktop runner enables file
 access when you set `DESSEN_FS_ROOT` to the directory the app may use. Set
 `DESSEN_NET_ROOT` to enable local HTTP fixtures. A request for
-`https://example.test/hello` reads `example.test/hello` inside that root. An
-optional `hello.status` file supplies the HTTP status. Fetching to a file
+`https://example.test/hello` reads `example.test/hello` inside that root. The
+characters a Windows file name cannot hold (`\ : * ? " < > |` and control
+characters) are written as `%XX` in the file's name, so fixtures can be
+committed and checked out anywhere: `https://example.test/list?page=2` reads
+`example.test/list%3Fpage=2`, and `example.test:8080/x` reads
+`example.test%3A8080/x`. Nothing else is decoded or encoded. An optional
+`hello.status` file supplies the HTTP status. Fetching to a file
 requires both roots. Choose directories that contain only data intended for the app.
 
 ## The shape of every app
@@ -116,6 +121,11 @@ and a buttons-only one:
   `DSN_EV_SIDEWAYS` set in the event, so an app that only reads `DSN_EV_TYPE(e)`
   treats both pairs alike, and one that wants a second axis can tell them apart.
   (The firmware has to mark them; until it does, the flag never appears.)
+  A `CONFIRM` held past the firmware's long press carries `DSN_EV_HELD`: the
+  keys' press-and-hold, as `LONG_PRESS` is a finger's. An app that only reads
+  `DSN_EV_TYPE(e)` sees a plain `CONFIRM`; one that offers a second action
+  on the same control (options, a menu) reads the flag. A firmware without a
+  long press for its keys never sets it.
 - `TAP` / `LONG_PRESS` — a touch and a press-and-hold; both carry `x, y`
   (`DSN_EV_X/Y(e)`).
 - `SWIPE_UP` / `SWIPE_DOWN` / `SWIPE_LEFT` / `SWIPE_RIGHT` — the four touch
@@ -154,23 +164,25 @@ surface:
 | Call | Does |
 |---|---|
 | `dsn_screen_width() / _height()` | Safe-area size |
-| `dsn_device(&info, sizeof info)` | Panel size, insets, touch/button flags, orientation, button-hint band |
+| `dsn_device(&info, sizeof info)` | Panel size, insets, touch/button flags, orientation, PSRAM (`has_psram`), button-hint band |
 | `dsn_wait_event() -> e` | Block for the next event; decode with `DSN_EV_TYPE/X/Y(e)` |
 | `dsn_exit(code)` | Quit (also happens if `main` returns) |
+| `dsn_panic(text,len)` | Quit with `DSN_EXIT_PANIC` (112), leaving the text in `crash_report.txt` in the app's folder; on the desktop the runner also prints `app panicked: <text>` and `dsn test` shows it with the walk (the [app-side layer](#the-app-side-layer), over the desktop call 6; a Rust panic does the same) |
 | `dsn_random() -> u32` | Hardware random number |
 | `dsn_clear()` | White the whole panel |
 | `dsn_refresh()` | Push the frame to the display |
 | `dsn_fill(x,y,w,h,color)` | Filled rect; `dsn_fill_round(...,radius,corners)` for rounded |
-| `dsn_stroke(x,y,w,h,color,width,radius,corners)` | Outlined rect; a width of half the shorter side or more fills it |
+| `dsn_stroke(x,y,w,h,color,width,radius,corners)` | Outlined rect |
 | `dsn_line(x0,y0,x1,y1,width,color)` | Line, width 1–8 |
-| `dsn_triangle(ax,ay,bx,by,cx,cy,color)` | Filled triangle. Any shape or line crossing the screen's edge is cut there |
+| `dsn_triangle(ax,ay,bx,by,cx,cy,color)` | Filled triangle. A shape or line across the screen's edge is cut there (see below) |
 | `dsn_text(x,y,s)` | One line, small font, to the right edge (convenience) |
 | `dsn_text_box(x,y,w,h,s,len,font,align,max_lines,flags)` -> 0/-1 | Wrapped, aligned, bold/inverted text |
 | `dsn_measure_text(s,len,font,flags) -> u32` | `width<<16 \| height` before drawing |
 | `dsn_line_height(font) -> px` | Line height of a font |
 | `dsn_bitmap(x,y,w,h,data,len,bw,bh,format,mode,color,rotation)` -> 0/-1 | 1-bit image |
 | `dsn_set_clip(x,y,w,h)` -> 0/error | Limit every later draw to a rectangle, until the next call; a negative width lifts it. Kept between events, never applied to the firmware's own drawing |
-| `dsn_describe(x, y, w, h, report, len)` -> 0/error | Says what the app drew in a rectangle, for tests: `"kind\nlabel\nkey=value..."`. A device ignores it; the desktop records it and refuses a malformed report with -1. See [Describing what you drew](#describing-what-you-drew) |
+| `dsn_describe(x, y, w, h, report, len)` -> 0/error | Desktop only: says what the app drew in a rectangle, for tests: `"kind\nlabel\nkey=value..."`. The desktop records it and refuses a malformed report with -1; a device has no such call (-1). See [Describing what you drew](#describing-what-you-drew) |
+| `dsn_back_button(x,y,w,h)` -> 0/error | Where your back arrow is: a tap there is Back (`DSN_EV_BACK`), also while a `dsn_fetch_to_sd` keeps the app parked, so it stops the download. Cut to the safe area like a draw; a width of 0, or a rect wholly off the screen, clears it, and so does the app's end. Call it again after each redraw that moves the arrow. `DSN_ERR_UNAVAILABLE` on a host without it. See [Pictures and the back arrow](#pictures-and-the-back-arrow) |
 | `dsn_button_hints(labels, len)` -> 0/error | The host draws its own button hints: back, confirm, previous, next, one per line (empty: none). Nothing where `hint_height` is 0; -1 for over four lines, a control byte, or a label over `DSN_HINT_LABEL_MAX` bytes |
 | `dsn_recent_shelf(first,count,list,len)` -> bytes or error | Recently opened books first, then recently added books. Use a zero-based `first` and a `count` up to `DSN_SHELF_PAGE_MAX`. Each row is `path<TAB>title<TAB>author<TAB>-1<LF>` or a blank line for an unreadable entry. Zero means end of shelf. |
 
@@ -184,6 +196,14 @@ Colors: `DSN_WHITE / DSN_BLACK / DSN_LIGHT_GRAY / DSN_DARK_GRAY`, and for
 dimming behind a dialog. Whether the background shows through depends on the
 firmware's renderer; on one that cannot, it looks like `DSN_LIGHT_GRAY`.
 Fonts: `DSN_FONT_SMALL / _BODY / _TITLE`. Text flags: `DSN_TEXT_BOLD / _INVERTED`.
+
+Every draw runs under a clip of the safe area (and your `dsn_set_clip`), so the
+renderer cuts a shape where it crosses the edge, from the whole shape. A rect
+reaching more than 1,024 px past the safe area is cut there first; a line or
+triangle with a point more than 8,192 px out draws nothing, and a bitmap
+reaching more than 1,024 px out is refused (-1). On a firmware whose renderer
+cannot clip, a shape across the edge is left out and a bitmap across it is
+refused: keep what matters inside the screen.
 
 Calls that can fail on bad input (`text_box`, `bitmap`) return `-1`; check it
 during development. The host silently refuses anything out of range — it never
@@ -205,11 +225,13 @@ behaviour in [`docs/proposed-capabilities.md`](proposed-capabilities.md). By gro
 - **Storage** (the SD card; path rules enforced): `dsn_fs_read`,
   `dsn_fs_read_at(path, offset, out, len)` (ranged read — for files bigger than
   app memory), `dsn_fs_write`, `dsn_fs_list`, `dsn_fs_delete`,
-  `dsn_fs_app_dir` (your own plugin folder), `dsn_keystore`.
-- **Network:** `dsn_net_request` (one HTTPS request), `dsn_fetch_to_sd` (stream a
-  URL straight to a file).
-- **Crypto:** `dsn_hash`, `dsn_aes_cbc`, `dsn_rsa_keygen` / `_encrypt` /
-  `_decrypt` / `_sign`, `dsn_pkcs12_parse`.
+  `dsn_fs_app_dir` (your own plugin folder), `dsn_keystore`,
+  `dsn_image_convert` (a JPEG or PNG made a 1-bit BMP; see
+  [Pictures and the back arrow](#pictures-and-the-back-arrow)).
+- **Network:** `dsn_net_request` (one HTTPS request), `dsn_fetch_to_sd` (a
+  GET, with headers, streamed straight to a file); see [Downloads](#downloads).
+- **Crypto:** `dsn_hash`, `dsn_aes_cbc`, `dsn_rsa_keygen`, `dsn_rsa_encrypt`,
+  `dsn_rsa_decrypt`, `dsn_rsa_sign`, `dsn_pkcs12_parse`.
 - **Board:** `dsn_battery` (percent, with the power state `DSN_PWR_*` in the 2nd
   byte), `dsn_backlight` / `dsn_backlight_get`, `dsn_haptic`, `dsn_accel`.
 - **Launcher / home:** `dsn_open_book`, `dsn_open_app`, `dsn_open_settings`,
@@ -219,6 +241,230 @@ behaviour in [`docs/proposed-capabilities.md`](proposed-capabilities.md). By gro
 Text input, network, and key generation are **async**, but they look synchronous
 to your app: the firmware parks the VM while the work runs and resumes you with
 the result — just read the return value.
+
+### Downloads
+
+**The firmware never draws over your app while a transfer runs.** Neither
+`dsn_net_request`, `dsn_fetch_to_sd` nor `dsn_wifi_connect` puts up a screen
+of its own: what the person sees is what your app drew, so put up your own
+popup ("Loading", "Connecting") and `dsn_refresh` before you call.
+
+Both calls take the same request text: `"GET <url>"`, then a
+`"Name: value"` line for each header, lines ended by `\n` or `\r\n`
+(`dsn_net_request` also takes `POST` and `PUT`, with a body). The binding
+checks it once, for both: a known method, a printable URL with no space,
+header names that are tokens, printable values, at most 1,024 bytes; `Host`,
+`Connection`, `Content-Length` and `Transfer-Encoding` are refused, since the
+firmware's HTTP client sets those itself. Anything else is
+`DSN_ERR_INVALID`, and nothing is sent.
+
+```c
+static const char req[] = "GET https://example.org/book.epub\nAuthorization: Basic dTpw\n";
+int rc = dsn_fetch_to_sd(req, sizeof req - 1, "/book.epub", 10);
+```
+
+`dsn_fetch_to_sd(request, dest)` saves the answer's body whole or not at
+all, and keeps your app parked until it ends. Back (the key, the swipe or
+a tap on your `dsn_back_button`) and Home stop it at once, even while the
+server is silent (on CrossPoint, a plain `http://` connect is the one wait
+they cannot cut short): it returns `DSN_ERR_CANCELLED` and keeps no file
+(an older file at `dest` stays as it was). A Back that stops it is still
+yours: once you have the error and wait for input again, that Back comes
+as `DSN_EV_BACK`, so it does what Back does on the screen you are on, as if
+nothing had been loading (Home leaves the app, as it always does). What you
+refresh before that wait is held off the panel: the screen the Back leads to
+is the next one shown, with one refresh (if the Back draws nothing, the held
+frame is shown then). Do not leave the screen on `DSN_ERR_CANCELLED`
+yourself, or Back leaves twice.
+It returns the bytes saved, or `DSN_ERR_DENIED` when the server answered
+401 or 403 (a login it wants), `DSN_ERR_TOO_BIG`, `DSN_ERR_IO` (no answer,
+another status, or an answer with no body) or `DSN_ERR_INVALID`.
+
+On the desktop, a request's fixture (`<host><path>`, see `dsn`'s `net=`) can
+have `.status` beside it (its status, else 200), `.require` (`Name: value`
+lines the request must carry, else it answers 401) and `.stall` (the
+download never ends, until it is cancelled). A stalled download stops the
+runner on your app's own last frame when the input runs out, and a `b`
+stops it, as Back does on a device.
+
+### Pictures and the back arrow
+
+`dsn_image_convert(src, src_len, dest, dest_len, height)` makes the JPEG or
+PNG at `src` a 1-bit BMP at `dest`, through the converter the host already
+has for its own book covers, so a picture costs the firmware no decoder of
+its own. The BMP is `height` rows
+tall (2 to 2,048) and covers a box 0.6 of that wide: the picture is scaled
+by the larger of the two ratios, so it is never narrower than the box nor
+shorter than `height`. A `.bmp` is copied as it is. The host picks the
+decoder by the name (`.jpg`, `.jpeg`, `.png`); the paths follow the storage
+rules, and `src` and `dest` must differ (in any case: on FAT, `/a.jpg` and
+`/A.JPG` are one file). It returns 0, `DSN_ERR_IO` (no
+`src`), `DSN_ERR_FORMAT` (-7: not a picture it reads, such as an
+interlaced PNG or one over 2,048 x 3,072, or a BMP it could not write) or
+`DSN_ERR_INVALID`; on an error nothing is kept at `dest`, not even a file
+that was there before, so convert into a new name when the old one matters. It blocks while it
+works (a large JPEG takes seconds), with no screen of its own, so draw a
+"Loading" first; on an ESP32-C3 without PSRAM a JPEG needs about 52 KB of
+free heap, and the host lets go of what it can first.
+
+`dsn_image_draw(bmp_path, x, y)` (C, `sdk/dessen.h`) and
+`dessen::image::draw(path, x, y)` (Rust) draw such a BMP at its own size
+with its top-left corner at (`x`, `y`): its rectangle white, then its ink.
+They read it a strip of rows at a time with `dsn_fs_read_at` into a 512-byte
+buffer on the stack and draw each strip with `dsn_bitmap`, so the picture
+never sits in app memory; strips above or below the screen are not read.
+They take any uncompressed 1-bit BMP up to 4,096 pixels wide, rows
+top-down or bottom-up, either palette order: 0, or `DSN_ERR_IO`,
+`DSN_ERR_FORMAT`, `DSN_ERR_TOO_BIG` (in Rust, `Error::Io`, `Format`,
+`TooBig`). They are app code, about 0.9 KB in C and 1.2 KB in Rust
+(rv32im), and 560 / 600 B of stack.
+
+```c
+char bmp[64];
+int n = dsn_cache_path("cover.bmp", bmp, sizeof bmp);
+if (n > 0 && dsn_image_convert("/books/cover.jpg", 16, bmp, n, 200) == 0)
+  dsn_image_draw(bmp, 20, 40);
+```
+
+`dsn_back_button(x, y, w, h)` is for an app that draws its own bar: give it
+the back arrow's tap rectangle (at least the bar's height) and a tap there
+reaches you as Back, the same event the Back key sends, even while a
+download keeps your app parked. A tap counts exactly inside the rectangle,
+on a reader as on the desktop runner (a host whose own back target reaches
+past its edges takes that margin off). Set it once the
+screen is drawn, clear it (a width of 0) on a screen without the arrow; the
+host clears it when the app ends.
+
+### The app-side layer
+
+The SDK adds a little code of its own over the calls, for what most apps
+would otherwise write themselves: requests with headers, the app's own
+files and a bounded cache, and what the board must have. It is app code
+(C `static inline` in `sdk/dessen.h`, Rust modules in the `dessen` crate),
+so the firmware carries none of it and an app pays only for what it uses. Grow it here, never as new
+calls in `abi/freeink.api`.
+
+**Requests.** In C the request text is built in a buffer the app owns, and
+its length is passed along: each function returns the new length or a
+`DSN_ERR_*`, which the next one passes on without calling the host
+(`DSN_ERR_TOO_BIG`: it did not fit; `DSN_ERR_INVALID`: a CR or LF in a part,
+so no header can be slipped into a value).
+
+```c
+char req[512];
+int n = dsn_request_get(req, sizeof req, "https://example.org/book.epub");
+n = dsn_request_header(req, sizeof req, n, "Authorization", auth);
+int saved = dsn_request_save(req, n, "/books/book.epub");  // dsn_fetch_to_sd
+
+int status;
+n = dsn_request_post(req, sizeof req, "https://example.org/api");
+n = dsn_request_send(req, sizeof req, n, body, body_len, &status);  // dsn_net_request
+// n: the body's length, moved to the front of req; status: any HTTP status
+```
+
+In Rust a `Request` holds its parts by reference (up to four headers) and
+writes the text only when it is sent. `send` puts the text at the front of
+the buffer it is given and the answer after it; `save_to` writes it on its
+own stack, 256 bytes for a usual request and 1,024 only for a longer one.
+
+```rust
+use dessen::http::Request;
+
+let mut buf = [0u8; 1024];
+let answer = Request::get(url).header("Accept", "application/json").send(&mut buf)?;
+if answer.status == 200 { parse(answer.body) }
+let saved = Request::get(url).header("Authorization", auth).save_to("/books/a.epub")?;
+```
+
+Both return `dessen::Error` (`Invalid`, `Io`, `TooBig`, `Unavailable`,
+`Denied`, `Cancelled`, `Other(code)`). Any HTTP status is an answer to
+`send`; `save_to`, as `dsn_fetch_to_sd`, gives `Denied` for a 401 or 403 and
+`Cancelled` when Back or Home stopped it.
+
+**The app's own files.** No call makes folders, so settings and cache sit
+flat in the app's folder (`dsn_fs_app_dir`): `dsn_config_path("settings",
+out, cap)` is `<folder>/settings` and `dsn_cache_path("cover.png", out, cap)`
+is `<folder>/cache-cover.png`, NUL-terminated, the length returned. A name
+that is empty or has a `/` is `DSN_ERR_INVALID`. In Rust,
+`files::config("settings")?` and `files::cache(...)` return a `files::Path`,
+which derefs to its bytes: `dsn_fs_write(&path, data)`,
+`request.save_to(&path)`. A call's error code becomes a `dessen::Error`
+with `Error::from(code)`.
+
+**A bounded cache.** For files fetched again and again (pictures, pages),
+which must not fill the card: at most `slots` files (1 to 64; a count
+outside is taken as the nearer end), the least recently used one reused
+when it is full. The files are named by slot,
+`<folder>/cache-<name>-<n>` with `n` from 0 to `slots - 1`, so the folder
+never holds more of them and nothing is ever listed; beside them,
+`<folder>/cache-<name>.index` is a format byte (1), then 5 bytes a key (its
+32-bit FNV-1a hash, little-endian, and its slot), least recently used
+first. `get` gives the key's file and makes it the most recently used;
+`put` gives a file for a new key, deleted, ready to write (the key's own
+slot, else an unused one, else the least recently used key's); `remove`
+drops a key and its file, for a write that failed. A missing, short or
+damaged index is an empty cache, not an error; a key whose file is gone
+(deleted by hand, or never written) is a miss, and its entry goes. Asked
+with fewer slots than before, a cache drops the keys in the slots past
+them and deletes their files. Two keys with the same 32-bit hash share an
+entry, so the second finds the first's file: keep keys to what names a
+file (an address), and the files to what can be fetched again. A cache
+`name` follows `dsn_cache_path`'s rules, and owns `cache-<name>-<n>` and
+`cache-<name>.index`: give `dsn_cache_path` no name of those forms. Each
+call reads the index (at most 321 bytes) onto its stack, and writes it back
+when it changed; no heap.
+
+```c
+char bmp[64];  // the path, as dsn_cache_path's; dsn_cache_remove uses it too
+int n = dsn_cache_get("pictures", 32, url, bmp, sizeof bmp);  // 0: a miss
+if (n == 0 && (n = dsn_cache_put("pictures", 32, url, bmp, sizeof bmp)) > 0 &&
+    dsn_image_convert(src, src_len, bmp, n, 200) < 0) {
+  dsn_cache_remove("pictures", 32, url, bmp, sizeof bmp);
+  n = 0;
+}
+if (n > 0) dsn_image_draw(bmp, 20, 40);
+```
+
+```rust
+let pictures = files::Cache::new("pictures", 32);
+if let Some(path) = pictures.get(url) {
+    image::draw(&path, 20, 40)?;
+} else {
+    let path = pictures.put(url)?;
+    if dsn_image_convert(src, &path, 200) < 0 {
+        pictures.remove(url);
+    }
+}
+```
+
+**What the board must have.** `dsn_require(DSN_NEED_TOUCH)` (or
+`DSN_NEED_BUTTONS`, `DSN_NEED_PSRAM`, or-ed), and in Rust
+`app::require(Need::Touch)` once per need, return when the board has it.
+Else they say what is missing on the screen, wait for a key or a tap, and
+end the app with `DSN_EXIT_NEEDS` (103), as the desktop runner's manifest
+check does. The
+manifest's `requires` is still what lets a launcher leave the app out; this
+is for a host that started it anyway.
+
+**Panics.** `dsn_panic(text, len)` writes the text to `crash_report.txt` in
+the app's folder, hands it to the desktop and exits with 112; a Rust panic does
+the same from the crate's runtime.
+
+What each costs, in rv32im code at the sample apps' flags (C) or
+`opt-level = "z"` (Rust), past what every app links anyway:
+
+| Item | C code | Rust code | C stack | Rust stack |
+|---|---:|---:|---:|---:|
+| a GET with a header, `send` | 453 B | 1,021 B | 16 B + the buffer | 176 B + the buffer |
+| a GET with a header, `save` / `save_to` | 431 B | 1,204 B | 16 B + the buffer | 452 B; 1.2 KB past 256 B of text |
+| one config path / config and cache | 110 / 287 B | 531 / 745 B | the buffer (256 B here) | about 480 B |
+| `require` | 259 B | 238 B | 32 B | 28 B |
+| `dsn_panic` | 206 B | in the runtime | 256 B | in the runtime |
+| `dsn_image_draw` / `image::draw` | 911 B | 1,244 B | 560 B | about 600 B |
+| a bounded cache: get, put and remove, past a cache path | 1,020 B | 1,692 B | about 420 B + the path | about 400 B + a `Path` (256 B) a result |
+
+Zig has the calls (`sdk/dessen.zig`) and `device_info()`, the board as
+`dsn_device_info` has it, but not this layer yet.
 
 ### Reading stats
 
@@ -269,8 +515,8 @@ few rules keep spacing honest. `apps/home.c` follows all of them.
 
 Every screen of every app follows these, whatever language it is written in.
 They are what makes an app feel like part of the device rather than a demo.
-Book Nook ([`apps/xpui/nook`](https://github.com/Free-Ink/dessen-apps/tree/main/apps/xpui/nook) in dessen-apps) is the
-reference: its `view.rs` lays out both of its screens this way.
+The xpui apps in [dessen-apps](https://github.com/Free-Ink/dessen-apps) lay
+out their screens this way.
 
 ### Anatomy: bar, content, line
 
@@ -291,7 +537,8 @@ A screen is three bands inside one side margin:
   you can do.
 - **The content** takes what is left and sizes itself from it.
 - **The line** under the content is one short sentence, or the screen's one
-  primary button when there is a next step.
+  primary button when there is a next step (xpui: `NavigationScreen::hint`,
+  or a `footer` with a `ButtonStyle::Prominent` button).
 - **Margins** come from xpui's layout metrics (`Theme::content_area()`, which
   the backend fills in; nothing to do with the firmware's visual theme), or a
   single gutter constant in C. Every band uses the same one.
@@ -303,26 +550,26 @@ A screen is three bands inside one side margin:
 | | Root screen | Pushed screen |
 |---|---|---|
 | Left | a bold label, then detail in regular weight (`Shelf 1  3 of 7 plants`) | **a back arrow**, then the screen's title in bold |
-| Right | actions, as outlined capsule buttons | actions, if any |
+| Right | actions, as small icon buttons | actions, if any |
 
 - **Every screen's bar starts 8 px from the top of the panel**, so a pushed
-  screen's title sits where the root screen's label did. xpui's own header
-  (`NavigationScreen`) is placed by xpui's layout metrics, its `Theme`: a top
-  padding and then a taller band, which leaves a wide empty strip above the
-  title. Do not use it. (The panel's safe area still adds its own inset above
+  screen's title sits where the root screen's label did. xpui's
+  `NavigationScreen` draws this bar: on dessen its `Theme` puts it 8 px down
+  and a body line + 16 px tall, with the screen's title and its `detail` on
+  the left. (The panel's safe area still adds its own inset above
   everything an app draws; that is the device's, not yours to remove.)
 - **Every screen's bar has a rule under it**, across the full width (on e-paper
   a title with nothing under it does not read as a title; xpui's
   `NavigationScreen::bar_rule(false)` drops it for a screen that needs to).
-  A pushed screen's bar also has a back arrow before the title. xpui's header
-  has no way back in it, so the app's root view draws the bar: see
-  `Bare::pushed` in nook's `src/view.rs` (dessen-apps).
-- **The back arrow is drawn in three 3 px strokes** (`paint::back_arrow`), half
-  the bar's height long. xpui's own chevron icon is one pixel thin and
-  looks faint beside bold type; do not use it for this.
-- At most three actions. Help is `?`, and is the rightmost.
-- An action is a word (`New`) unless a symbol is universal (`?`, the back
-  arrow). Do not invent icons for verbs.
+  A pushed screen's bar also has a back arrow before the title:
+  `NavigationScreen` draws it on any screen the navigator can go back from.
+- **The back arrow is drawn in three 3 px strokes** (xpui's `BackArrow`), a
+  line of body text tall.
+- At most three actions (`NavigationScreen::toolbar`, small icon
+  `BarButton`s). Help is `?`, and is the rightmost.
+- A bar action is a symbol everyone reads (`+`, search, `?`); an action
+  that needs a word (`New`) is a button in the body. Do not invent icons
+  for verbs.
 
 ### Navigation is a stack
 
@@ -330,7 +577,7 @@ A screen is three bands inside one side margin:
   not a flag that swaps the first screen's body. The game underneath keeps its
   state and comes back untouched.
 - **Every pushed screen has a back arrow at the top left** that pops it
-  (`xpui::finish_screen`). The arrow and the title beside it are one tap
+  (`xpui::dismiss`). The arrow and the title beside it are one tap
   target.
 - **The system Back does the same thing** as the arrow, and on the root screen
   it leaves the app. Do not claim Back for anything else.
@@ -340,7 +587,9 @@ A screen is three bands inside one side margin:
 ### Buttons and taps
 
 - **Outlined capsule** = an ordinary action. **Solid ink capsule** = the one
-  primary action on the screen (`Next Shelf`). Never two solid buttons.
+  primary action on the screen (`Next Shelf`). Never two solid buttons. In
+  xpui: `ButtonStyle::Bordered` (a `Button`'s default) and
+  `ButtonStyle::Prominent`.
 - **A tap target is at least the bar's height** in both directions, with 8 px
   between neighbours. Make the whole row or cell tappable, not just its glyph.
 - **Ask before destroying work**, with the host's own dialog (`Modal::confirm`),
@@ -447,6 +696,26 @@ a GitHub Action an app's own repository runs them with; its
 `docs/scenarios.md` is the reference. The xpui apps in dessen-apps are tested
 this way, with unit tests on the host for their logic.
 
+### Test data
+
+On a device the firmware gives an app its world: the files on the card, the
+books on the shelf. On the desktop the test gives it, as a folder, and the
+same folder serves every app: there is nothing to add to dessen or `dsn` for
+an app's data. The folder is the app's storage (`DESSEN_FS_ROOT`; in a walk,
+`fs=<folder>`, which `dsn` copies first, so a run never writes to your
+tests). What the firmware itself would hand over is read from files under
+`.dessen/` in it; without them the runner keeps its own:
+
+| File | What it gives | Without it |
+| --- | --- | --- |
+| `.dessen/shelf.tsv` | `dsn_recents`, `dsn_recent_shelf` and `dsn_book_progress`: a book a line, `path<TAB>title<TAB>author<TAB>progress`. A path of 1 to 511 bytes from `/`, a title and an author of up to 255 bytes, a progress of 0 to 100 for a book opened (a recent book; they come first, in the file's order) or -1 for one only added. A blank line is an entry the firmware could not read. An empty file is an empty shelf. | Dune (37%) and Hyperion (5%) opened, Neuromancer added |
+
+A line that breaks these rules stops the run (exit 2) with the file and line.
+Network fixtures are a second folder, `DESSEN_NET_ROOT` (`net=<folder>` in a
+walk), laid out as [Your first app](#your-first-app) describes. dessen-apps' `tests/xpui/fixtures/` has
+examples: an empty and a full shelf, a reading log, and a sync account with
+its server.
+
 ### Describing what you drew
 
 A test can find a text or a button from the draw calls alone, but not what a
@@ -474,8 +743,9 @@ word like the kind, a value at most 100 bytes, at most 16 of them, no key
 twice). Everything is printable text, at most `DSN_DESCRIBE_MAX` (512) bytes
 in all; the limits are in `sdk/dessen_abi.h`.
 
-On a device the call does nothing and returns 0: it costs the firmware a
-dispatch entry and nothing else, and draws nothing. The desktop runner checks
+It is a desktop call: a device has no such call (it returns -1 there, as
+any unknown call does) and the firmware carries no code for it, so an app
+ignores what it returns. The desktop runner checks
 the report, refuses a malformed one with `DSN_ERR_INVALID` (-1), so a test run
 shows it, and records a good one in the trace with its rectangle, cut to the
 screen like a draw:
@@ -497,16 +767,17 @@ which a shipped build compiles to nothing, arguments and all:
 xpui::describe!("button", rect, "New", "style" => "bordered");
 ```
 
-nook ([`apps/xpui/nook`](https://github.com/Free-Ink/dessen-apps/tree/main/apps/xpui/nook) in dessen-apps) is the worked
-example: its bookcase is one `grid` whose properties are its cubbies and
-numbers.
+A board game, for example, reports its board as one `grid` whose properties
+are its cells and their numbers.
 
 The desktop runner takes, besides the keys and taps above, `T<x>,<y>;` (a
 long press) and `^ v < >` (swipes). `DESSEN_TRACE=detail` prints every argument
 of every draw call, `DESSEN_SNAPSHOT=<file.png>` draws with FreeInk's
 framebuffer target and real fonts and writes the last frame there,
-`DESSEN_NOW=<unix seconds>` stops the clock, and `DESSEN_SEED=<n>` makes the
-random numbers the same on every run.
+`DESSEN_NOW=<unix seconds>` stops the clock, `DESSEN_SEED=<n>` makes the
+random numbers the same on every run, and `DESSEN_COVERS=1` makes full-size
+covers. The shelf and other host data come from the storage root ([Test
+data](#test-data)).
 
 ## Reacting to firmware events
 
@@ -576,6 +847,12 @@ so in its manifest:
 | `["buttons"]` | needs physical keys |
 | `["psram"]` | needs PSRAM (large buffers, book covers) |
 
+`["psram"]` is for an app that cannot run without PSRAM. An app that runs
+everywhere and only does more with PSRAM leaves it out, and reads `has_psram`
+from `dsn_device` while it runs to switch those features on: in C
+`info.has_psram`, in Rust `app::has(Need::Psram)`, in Zig
+`dsn.device_info().has_psram`, in xpui `Device::has_psram`.
+
 A launcher reads this **before** the app runs, to decide whether to offer it on
 this board; a host that meets a word it does not know treats the app as not
 runnable rather than guess. It is not how a running app adapts. That comes from
@@ -584,9 +861,12 @@ whether button hints show. The same app gets hints on a buttons-only board and
 none on a touch board, which no fixed manifest value could say.
 
 On the desktop, `DESSEN_BOARD=touch|buttons|both` picks the board (default:
-buttons, no touch) and `DESSEN_MANIFEST=apps/<app>.json` the manifest to check;
-a `manifest.json` beside the image is checked too. When the board falls short,
-the runner exits with 103 instead of starting the app.
+buttons, no touch), `DESSEN_PSRAM=1` gives it PSRAM (default: none), and
+`DESSEN_MANIFEST=apps/<app>.json` names the manifest to check; a
+`manifest.json` beside the image is checked too. When the board falls short,
+the runner exits with 103 (`DSN_EXIT_NEEDS`) instead of starting the app. A firmware launcher
+that checks it answers the same questions from its own board; one that does
+not starts the app, which then reads `dsn_device`.
 
 ## What a store lists
 
@@ -645,11 +925,30 @@ the firmware returns to your launcher. See the `Dice` entry in `apps/minimal.c`.
 
 ## Other languages
 
-Nothing here is C-specific. An app is just a freestanding **RV32IM** image (no
-compressed/`C` extension, no float, ≤64 KB, `_start` → `main` → `exit`) that
-reaches the host through one instruction: `ecall` with the call number in `a7`,
-args in `a0`–`a6`, result in `a0`. Any language with a freestanding RV32IM
-backend works — the runtime never learns what produced the bytes.
+Nothing here is C-specific. An app is just a freestanding **RV32IM** (or
+**RV32IMC**) image (no float, ≤64 KB, `_start` → `main` → `exit`) that reaches the
+host through one instruction: `ecall` with the call number in `a7`, args in
+`a0`–`a6`, result in `a0`. Any language with a freestanding RV32IM backend
+works — the runtime never learns what produced the bytes.
+
+### RV32IMC and RV32IM
+
+Apps build as **rv32im** by default, which every VM runs: a firmware's VM
+leaves the compressed (`C`) instructions out to save its own flash. **rv32imc**
+makes the code about a quarter smaller, so more of the 64 KB is left for data,
+but only a VM built with `-DDVM_RVC=1` runs it: `make MARCH=rv32imc …`, the
+Rust target `riscv32imc-unknown-none-elf`, `zig build -Dcompressed=true`.
+`make test` runs the whole suite both ways, rv32imc on a VM with RVC.
+
+The image header says which it is: `crt0.S` (from `__riscv_compressed`) and the
+Rust SDK (from `target_feature = "c"`) set `DSN_IMAGE_RVC` in its
+`api_version` word for an rv32imc build. The VM is built without compressed
+instructions by default (`DVM_RVC=0`, `make size` shows both): it refuses an
+rv32imc app at load (`dvm_load` returns `DVM_LOAD_RVC`), so it never starts.
+An embedder with flash to spare builds it with `-DDVM_RVC=1`, and it runs
+both. Firmware with a VM from before RV32C reads
+the flagged word as an unknown API version and refuses the app too: rebuild the
+firmware and the apps together.
 
 The C `hello` is rewritten verbatim in two other languages as worked examples,
 each linking against the *same* `sdk/crt0.S` and `sdk/app.ld` as the C apps. The
@@ -659,7 +958,7 @@ in all three languages, with the ABI's arg-packing handled for you:
 
 - [`apps/hello.rs`](../apps/hello.rs) — **Rust** (`#![no_std]`, no allocator).
   `include!("../sdk/dessen.rs")`, then call `dsn_clear()`, `dsn_text_box(…)`, …
-  `make rust` (one-time: `rustup target add riscv32im-unknown-none-elf`).
+  `make rust` (one-time: `rustup target add riscv32imc-unknown-none-elf riscv32im-unknown-none-elf`).
 - [`apps/readstats.rs`](../apps/readstats.rs) — a full Rust app: reading-stats
   cards (heatmap, bar charts) from the firmware's session log, streamed with
   `dsn_fs_read_at` because the log outgrows app memory. Any `apps/<name>.rs`
@@ -673,7 +972,7 @@ in all three languages, with the ABI's arg-packing handled for you:
 
 Rust is part of the normal build: `make test` builds and checks the Rust apps
 along with the C ones, and `make sd` stages them (`hello_rs/`, `readstats/`). Both stop with the install command
-if the riscv32im target is missing; `make test RUST=no` / `make sd RUST=no`
+if the riscv32imc or riscv32im target is missing; `make test RUST=no` / `make sd RUST=no`
 leaves Rust out. Zig is staged as `hello_zig/` whenever Zig is installed. To
 pick the staged apps by hand, pass `make sd SD_LANG_APPS="hello_rs"`, or
 `SD_LANG_APPS=""` for C only.
@@ -692,10 +991,16 @@ dependencies, and it gives you:
 - every `DSN_*` constant from `sdk/dessen_abi.h` (events, colours, fonts,
   errors), generated at build time, so nothing is copied by hand;
 - with the default `rt` feature, the image header, `_start` and a panic
-  handler (the Rust counterpart of `crt0.S`; a panic exits with
-  `dessen::PANIC_EXIT_CODE`, `0x70`), plus the link script;
+  handler (the Rust counterpart of `crt0.S`; a panic writes why to
+  `crash_report.txt` in the app's folder and exits with `DSN_EXIT_PANIC`,
+  112), plus the link script;
 - with the `heap` feature, `dessen::heap!(SIZE)`: an allocator over a static
-  array, for apps that use `alloc`. The heap counts against the app's memory.
+  array, for apps that use `alloc`. The heap counts against the app's memory;
+- the [app-side layer](#the-app-side-layer): `http::Request`, `files::config`
+  and `files::cache`, `app::require` and `app::has`, `image::draw`, and the `Error` they
+  return. It needs
+  no feature, and works without `rt` too (`apps/readstats.rs` links the
+  crate that way, beside `crt0.S`).
 
 ```toml
 # Cargo.toml
@@ -706,8 +1011,8 @@ dessen = { path = "../dessen/sdk/rust", features = ["heap"] }
 ```toml
 # .cargo/config.toml
 [build]
-target = "riscv32im-unknown-none-elf"
-[target.riscv32im-unknown-none-elf]
+target = "riscv32imc-unknown-none-elf"       # or riscv32im-unknown-none-elf
+[target.riscv32imc-unknown-none-elf]
 rustflags = ["-C", "link-arg=-Tdessen.ld"]   # add "-C", "link-arg=--defsym=APP_MEM=131072" for 128 KB,
                                              # and "-C", "link-arg=--defsym=APP_STACK=8192" to ask only
                                              # for code + data + heap + that stack
@@ -717,6 +1022,22 @@ Or size the stack in the app itself, next to its heap: `dessen::stack!(4096)`
 makes the header ask for code, data and heap plus exactly that much stack, and
 wins over `APP_STACK`. A stack that runs out writes over the heap below it with
 no fault to say so, so size it from a measured peak with room to spare.
+
+A panic leaves why in `crash_report.txt`, in the app's folder (`dsn_fs_app_dir`),
+and on the desktop as `app panicked: ...` too (the runner's stderr, the walk
+in `dsn test`, through the desktop call `dsn_panic`). By default that is only what costs
+next to nothing: the size of an allocation `heap!` could not make
+(`out of memory: 1024 bytes`); any other panic says `no message`. Build with
+`--cfg dessen_panic_message` (a debug build has it) for the message and where,
+`index out of bounds: the len is 3 but the index is 7 at src/main.rs:28:16`:
+that keeps every panic's file name, line and message in the image and brings
+in `core::fmt`, about 7 KB in a large app, so turn it
+on to find a panic, not in what you ship:
+
+```toml
+# .cargo/config.toml, next to the link flags
+rustflags = ["-C", "link-arg=-Tdessen.ld", "--cfg", "dessen_panic_message"]
+```
 
 `cargo build --release` then links with Rust's own `rust-lld`; no gcc or
 `crt0.S` is involved. `objcopy -O binary` the ELF into `app.bin`.
@@ -730,14 +1051,16 @@ tests.
 framework with a dessen backend, `xpui-dessen` (in xpui-backends): a screen is
 a type with `body()` and `update()`, and xpui lays it out, moves focus and
 routes taps. The xpui apps, Rust versions of hello, dice, Lights Out, Sudoku
-and the three home launchers plus Book Nook, live in the
+and the three home launchers, live in the
 [dessen-apps](https://github.com/Free-Ink/dessen-apps) repository, with their screen and unit tests.
 Its [`docs/xpui-apps.md`](https://github.com/Free-Ink/dessen-apps/blob/main/docs/xpui-apps.md) is the guide to writing one: the
 entry point, memory, image size, and what keeps an image small.
+The Dessen CLI's `dsn new` makes a new xpui app that builds and passes
+`dsn check` as it is, and `dsn test` once its first run has written the
+goldens: start there.
 
-Freestanding **C++** works the same way. The one hard rule: target plain `im`,
-never `imc` — the VM only decodes 32-bit instructions, so a compressed
-instruction faults immediately.
+Freestanding **C++** works the same way: target `rv32im` (or `rv32imc`), with
+no float, and link with `sdk/crt0.S` and `sdk/app.ld`.
 
 ## Adding a capability
 
@@ -745,5 +1068,5 @@ If your app needs something the firmware can do but no call exposes yet (a new
 shape, frontlight, a file read), you add **one line** to
 [`abi/freeink.api`](../abi/freeink.api) and run `python3 tools/gen_api.py`. That
 regenerates both the app-side wrapper and the firmware-side dispatch. See
-`AGENTS.md` for the recipe and the rules every new call must follow (clip, pin,
+`AGENTS.md` for the recipe and the rules every new call must follow (clip, shape, place,
 bounds-check — every app value is untrusted).

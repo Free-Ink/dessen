@@ -51,9 +51,18 @@ class FreeInkHost {
   // the step consumes it whatever state the app is in.
   void markSideways() { sideways_ = true; }
 
+  // The Confirm passed to the next step() was held past the firmware's long
+  // press, so its CONFIRM carries DSN_EV_HELD. Called just before that step,
+  // and consumed by it, as markSideways is.
+  void markHeld() { held_ = true; }
+
   // Entropy for the app's random() call, e.g. esp_random. Without one the
   // app gets a weak fallback sequence, fine for tests and nothing else.
   void setRandom(uint32_t (*source)()) { random_ = source; }
+
+  // Whether the board has PSRAM, for dsn_device's has_psram: the host's own
+  // answer. None until set.
+  void setPsram(bool has) { psram_ = has; }
 
   // Install the capability services (storage, crypto, net, clock, board, text
   // input). Without them every capability call returns DSN_ERR_UNAVAILABLE.
@@ -65,7 +74,7 @@ class FreeInkHost {
   // or parks the app (returns kBusy). Not for direct use.
   int beginNet(const uint8_t* head, uint32_t headLen, const uint8_t* body, uint32_t bodyLen, uint8_t* resp,
                uint32_t respCap);
-  int beginFetch(const uint8_t* url, uint32_t urlLen, const uint8_t* dest, uint32_t destLen);
+  int beginFetch(const uint8_t* request, uint32_t requestLen, const uint8_t* dest, uint32_t destLen);
   int beginTextInput(const char* prompt, uint8_t* out, uint32_t cap);
   int beginKeygen(uint32_t bits, uint8_t* pub, uint32_t pubCap, uint8_t* priv, uint32_t privCap);
   int beginWifi();
@@ -73,6 +82,9 @@ class FreeInkHost {
   int requestLaunchHome(int dest);                                   // open_home
   int setClip(int32_t x, int32_t y, int32_t w, int32_t h);           // set_clip
   int buttonHints(const uint8_t* labels, uint32_t len);              // button_hints
+#ifdef DESSEN_DESKTOP
+  int panicked(const uint8_t* text, uint32_t len);                   // panic, a desktop call
+#endif
   Services* services() const { return services_; }
 
   // After step() returns State::Launch, what the app asked to open and (for the
@@ -89,10 +101,20 @@ class FreeInkHost {
   }
   State state() const { return state_; }
   int exitCode() const { return static_cast<int>(vm_.x[10]); }
+#ifdef DESSEN_DESKTOP
+  // Why the app panicked, once it ended through the panic call (exit code
+  // DSN_EXIT_PANIC): its text, printable and bounded. Empty otherwise. Only
+  // in a desktop build (DESSEN_DESKTOP), as the call is.
+  const char* panicMessage() const { return panic_; }
+#endif
+  // Whether the target took this step's clip (safe area and the app's own):
+  // a shape that crosses the safe area's edge is drawn only then.
+  bool canClip() const { return canClip_; }
   const dvm_t& vm() const { return vm_; } // fault_addr, pc, icount for diagnostics
 
  private:
   static int onEcall(dvm_t* vm, void* self);
+  void clear(freeink::ui::DrawTarget& target);  // clear
   uint32_t nextRandom();
 
   dvm_t vm_{};
@@ -108,9 +130,15 @@ class FreeInkHost {
   freeink::ui::DeviceContext device_{};
   freeink::ui::Rect clip_{};      // the app's clip, panel coordinates
   freeink::ui::Rect outerClip_{}; // the firmware's, restored after each step
+  freeink::ui::Rect stepClip_{};  // what this step draws under: the app's or the safe area, in the firmware's
   bool clipped_ = false;
-  bool clipTouched_ = false;
+  bool canClip_ = false;
   bool sideways_ = false;
+  bool held_ = false;
+  bool psram_ = false;
+#ifdef DESSEN_DESKTOP
+  char panic_[DSN_PANIC_TEXT_MAX + 1] = {0};  // the panic call's text
+#endif
 
  public:
   void randomBytesInto(uint8_t* out, uint32_t n); // fills from service or fallback

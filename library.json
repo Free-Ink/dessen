@@ -1,7 +1,7 @@
 {
   "name": "Dessen",
   "version": "0.1.0",
-  "description": "Sandboxed RV32IM app runtime for e-paper firmware, with a FreeInkUI binding.",
+  "description": "Sandboxed RV32IM/RV32IMC app runtime for e-paper firmware, with a FreeInkUI binding.",
   "platforms": "*",
   "frameworks": "*",
   "build": {

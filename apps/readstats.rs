@@ -24,7 +24,11 @@ fn panic(_: &PanicInfo) -> ! {
     loop {}
 }
 
-include!("../sdk/dessen.rs");
+// The calls and the app-side layer (http::Request) come from the dessen crate,
+// built without its runtime: crt0.S and the panic handler above stand in.
+extern crate dessen;
+use dessen::http::Request;
+use dessen::*;
 include!("readstats_icons.rs"); // TILES, TILE (tools/readstats_icons.py)
 
 // sdk/dessen_abi.h
@@ -232,29 +236,25 @@ fn import(sync: &Sync, tz: i32, show: &dyn Fn(&[u8])) -> Result<(), &'static [u8
         return Err(b"Couldn't connect to Wi-Fi.");
     }
     // The server takes the typed password as the key, like other kosync clients that send it.
-    let (mut head, mut nh) = ([0u8; 1024], 0);
+    let (mut url, mut nl) = ([0u8; 768], 0);
     let tz = S::new().s(if tz < 0 { b"-" } else { b"" }).n(tz.unsigned_abs());
-    let ok = [b"GET " as &[u8], base, b"/api/v1/stats/sessions/export-link?tz=", tz.get(), b"\nx-auth-user: ", user, b"\nx-auth-key: ", pw, b"\n"]
-        .iter()
-        .all(|part| put(&mut head, &mut nh, part));
-    if !ok {
+    if ![base, b"/api/v1/stats/sessions/export-link?tz=", tz.get()].iter().all(|part| put(&mut url, &mut nl, part)) {
         return Err(b"These sync settings are too long to use here.");
     }
-    let mut resp = [0u8; 1024];
-    let n = dsn_net_request(&head[..nh], b"", &mut resp);
-    if n < 0 {
-        return Err(b"Couldn't reach CrossPoint Sync.");
-    }
-    let status = (resp[0] as u32) << 8 | resp[1] as u32;
-    if status == 401 {
+    // The request and its answer share one buffer.
+    let mut buf = [0u8; 1024];
+    let answer = match Request::get(&url[..nl]).header("x-auth-user", user).header("x-auth-key", pw).send(&mut buf) {
+        Ok(answer) => answer,
+        Err(_) => return Err(b"Couldn't reach CrossPoint Sync."),
+    };
+    if answer.status == 401 {
         return Err(b"Wrong password.");
     }
-    let from = (4 + ((resp[2] as usize) << 8 | resp[3] as usize)).min(resp.len());
-    let body = &resp[from..(from + n as usize).min(resp.len())];
-    let (mut url, mut nl) = ([0u8; 768], 0);
-    let mut path = [0u8; 512];
-    match json_str(body, b"\"path\":", &mut path) {
-        Some(np) if status == 200 && np > 0 && put(&mut url, &mut nl, base) && put(&mut url, &mut nl, &path[..np]) => {}
+    let body = answer.body;
+    // The download's URL: the base, then the path the server gave.
+    nl = base.len();
+    match json_str(body, b"\"path\":", &mut url[nl..]) {
+        Some(np) if answer.status == 200 && np > 0 => nl += np,
         _ => return Err(b"This sync server can't send reading history yet."),
     }
     if field(body, b"\"sessions\":").is_some() && num(body, b"\"sessions\":") == 0 {
@@ -267,7 +267,7 @@ fn import(sync: &Sync, tz: i32, show: &dyn Fn(&[u8])) -> Result<(), &'static [u8
         b"Downloading your reading history..."
     });
     // The log is missing or empty here, so writing it whole loses nothing.
-    if dsn_fetch_to_sd(&url[..nl], LOG) < 0 {
+    if Request::get(&url[..nl]).save_to(LOG).is_err() {
         return Err(b"The download didn't finish. Try again.");
     }
     Ok(())

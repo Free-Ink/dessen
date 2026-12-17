@@ -25,6 +25,19 @@ uint32_t osRandom() {
   return device();
 }
 
+// Why the VM refused an image (dvm_load), for the error line.
+std::string refusal(int reason) {
+  switch (reason) {
+    case DVM_LOAD_VERSION:
+      return "built against another dessen API version: rebuild the app with this SDK";
+    case DVM_LOAD_RVC:
+      return "built with compressed instructions (rv32imc), which this runtime leaves out "
+             "(it is built without DVM_RVC): build the app for rv32im";
+    default:
+      return "not a valid dessen app";
+  }
+}
+
 }  // namespace
 
 Session::Session(const RunConfig& config)
@@ -47,6 +60,8 @@ void Session::emit(const std::string& line) {
 }
 
 int Session::start() {
+  if (!services_.readHostData(error_)) return ended_ = true, 2;
+  services_.makeAppFolder();
   FILE* f = fopen(config_.image.c_str(), "rb");
   // As perror() words it: the runner printed it so before the session.
   if (!f) return error_ = config_.image + ": " + strerror(errno), ended_ = true, 2;
@@ -70,13 +85,18 @@ int Session::start() {
     if (!parseRequires(text.str(), needs))
       return error_ = manifest + ": \"requires\" is not a list of words", ended_ = true, 2;
     if (!meets(needs, screen_.hasTouch, screen_.hasButtons, config_.psram))
-      return error_ = manifest + ": this board cannot drive the app", ended_ = true, 103;
+      return error_ = manifest + ": this board cannot drive the app", ended_ = true, DSN_EXIT_NEEDS;
   }
 
-  if (!host_.load(mem_.data(), static_cast<uint32_t>(len), static_cast<uint32_t>(mem_.size())))
-    return error_ = "not a valid dessen app", ended_ = true, 2;
+  if (!host_.load(mem_.data(), static_cast<uint32_t>(len), static_cast<uint32_t>(mem_.size()))) {
+    dvm_t refused;  // dvm_load says why, and changes nothing when it refuses
+    return error_ = refusal(dvm_load(&refused, mem_.data(), static_cast<uint32_t>(len),
+                                     static_cast<uint32_t>(mem_.size()))),
+           ended_ = true, 2;
+  }
   seed = config_.seed | (config_.seed ? 1 : 0);
   host_.setRandom(config_.seed ? seeded : osRandom);
+  host_.setPsram(config_.psram);  // the board the manifest was checked against
   host_.setServices(&services_);
   if (config_.snapshot) {
     snapshot_ = std::make_unique<Snapshot>(screen_.width, screen_.height);
@@ -90,7 +110,17 @@ int Session::start() {
 
 void Session::run() {
   while (!ended_) {
-    if (waiting_) {
+    // A download gone silent (its fixture's .stall) moves no more: the input
+    // decides. It parks the app, so only Back reaches it, and stops it, as on
+    // a device; anything else is dropped. A tap on the app's back button
+    // (back_button) is Back, there and everywhere, as on a device.
+    const bool parked = services_.downloadStalled() && host_.state() == State::Busy;
+    if (waiting_ && backAfterCancel_) {
+      // The Back that stopped a download is the app's too, as on a device:
+      // it does what Back does there once the app has had DSN_ERR_CANCELLED.
+      waiting_ = backAfterCancel_ = false;
+      in_.back = true;
+    } else if (waiting_ || parked) {
       const int c = input.get();
       if (c == EOF) {
         // The runner stops here; a test may add more events and run again.
@@ -98,9 +128,19 @@ void Session::run() {
         return;
       }
       waiting_ = false;
-      in_.confirm = c == 'c', in_.back = c == 'b', in_.prev = c == 'p', in_.next = c == 'n';
-      if ((c == 't' || c == 'T') && input.point(in_.touchX, in_.touchY))
-        in_.touchReleased = true, in_.longPress = c == 'T';
+      in_.confirm = c == 'c' || c == 'C', in_.back = c == 'b', in_.prev = c == 'p', in_.next = c == 'n';
+      if ((c == 't' || c == 'T') && input.point(in_.touchX, in_.touchY)) {
+        if (c == 't' && services_.backTapped(in_.touchX, in_.touchY)) in_ = {}, in_.back = true;
+        else in_.touchReleased = true, in_.longPress = c == 'T';
+      }
+      if (parked) {
+        const bool back = in_.back;
+        in_ = {};
+        if (!back) continue;
+        services_.downloadCancel();
+        backAfterCancel_ = true;
+      }
+      if (c == 'C') host_.markHeld();
       if (c == '^') swipe_ = FreeInkHost::SwipeUp;
       if (c == 'v') swipe_ = FreeInkHost::SwipeDown;
       if (c == '<') swipe_ = FreeInkHost::SwipeLeft;
@@ -109,8 +149,25 @@ void Session::run() {
     const State state = host_.step(target_, screen_, in_, swipe_, 1000000);
     in_ = {}, swipe_ = FreeInkHost::SwipeNone;
     if (host_.takeRefreshRequest()) {
+      if (backAfterCancel_) {
+        // The Back that stopped a download comes next: what the app shows
+        // until then never reaches the panel, as on a device, and the screen
+        // the Back leads to is the next one shown.
+        emit("# held");
+        holding_ = true;
+      } else {
+        emit("refresh");
+        if (snapshot_) snapshot_->refreshed();
+        holding_ = false;
+      }
+    }
+    if (holding_ && !backAfterCancel_ && state == State::Waiting) {
+      // The Back drew nothing to show and the app waits: the frame held for
+      // it is shown now. An app the Back ended shows nothing more.
+      emit("# unheld");
       emit("refresh");
       if (snapshot_) snapshot_->refreshed();
+      holding_ = false;
     }
     if (state == State::Launch) {
       char note[DSN_BOOK_PATH_MAX + 32];
@@ -129,6 +186,7 @@ void Session::run() {
     }
     if (state == State::Exited && config_.detail) emit("[exit " + std::to_string(host_.exitCode()) + "]");
     if (state == State::Exited || state == State::Faulted) {
+      if (state == State::Exited && host_.panicMessage()[0]) error_ = std::string("app panicked: ") + host_.panicMessage();
       if (state == State::Faulted) {
         char fault[64];
         snprintf(fault, sizeof fault, "FAULT at 0x%08x (pc 0x%08x)", host_.vm().fault_addr, host_.vm().pc);

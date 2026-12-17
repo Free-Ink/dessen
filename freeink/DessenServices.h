@@ -42,10 +42,12 @@ class Services {
   // screen it stands for) over what the app has drawn so far. `band` is the
   // panel-coordinate band buttonHintsHeight() described.
   virtual void drawButtonHints(freeink::ui::DrawTarget&, const freeink::ui::Rect&, const char* const[4]) {}
-  // dsn_describe: an app's report of what it drew in `rect` (panel pixels,
-  // already cut to the safe area), `len` bounds-checked bytes. Only for tests:
-  // a device ignores it. 0, or DSN_ERR_INVALID for a report the host refuses.
-  virtual int describe(const freeink::ui::Rect&, const uint8_t*, uint32_t) { return 0; }
+
+  // ---- back button ----  back_button: where the app's back arrow is, in
+  // panel pixels, already cut to the safe area; an empty rect clears it. A
+  // tap inside is Back (DSN_EV_BACK, never a tap), and stops a blocking call
+  // as Back does, until it is cleared or the app ends. 0, or DSN_ERR_*.
+  virtual int backButton(const freeink::ui::Rect&) { return -4; }
 
   // ---- storage (synchronous) ----  return bytes produced, or a DSN_ERR_*
   virtual int fsRead(const char*, uint8_t*, uint32_t) { return -4; }
@@ -58,6 +60,12 @@ class Services {
   // Store an opaque key for a content path (host-specific key store). `expires`
   // is Unix seconds, 0 = none.
   virtual int keystore(const char*, const uint8_t*, uint32_t, uint32_t) { return -4; }
+  // image_convert: the JPEG or PNG at `src` made a 1-bit BMP at `dest` (both
+  // checked storage paths, never the same), `height` (2 to 2,048) tall, as
+  // the host converts its covers. 0; DSN_ERR_IO when there is no `src`;
+  // DSN_ERR_FORMAT for an image it cannot decode (or a BMP it could not
+  // write). Nothing is kept at `dest` on an error.
+  virtual int imageConvert(const char*, const char*, uint32_t) { return -4; }
 
   // ---- launcher / home ----  for an app set as the device's home screen
   // Recent books, newline-separated records of "path\ttitle\tauthor\tpercent".
@@ -99,12 +107,33 @@ class Services {
   //            The out buffer passed to Start is filled by the service. ----
   // keygen fills both buffers; its final code packs pubLen << 16 | privLen.
   virtual int keygenStart(uint32_t, uint8_t*, uint32_t, uint8_t*, uint32_t) { return -4; }
-  virtual int netStart(const char*, const uint8_t*, uint32_t, uint8_t*, uint32_t) { return -4; }
-  virtual int fetchStart(const char*, const char*) { return -4; }
+  // net_request: the app's request, checked by the binding and laid out as
+  // "METHOD\0URL\0", then "name\0value\0" for each header, then "\0": the
+  // given length covers it all. The method is GET, POST or PUT, the URL has no
+  // space or control byte, and each header has a token name and a printable
+  // value (its leading blanks dropped), never Host, Connection,
+  // Content-Length or Transfer-Encoding, which the HTTP client sets itself.
+  // It lives only until netStart returns: copy it.
+  virtual int netStart(const char*, uint32_t, const uint8_t*, uint32_t, uint8_t*, uint32_t) { return -4; }
+  // fetch_to_sd: a GET of the request (laid out as netStart's, its method
+  // always GET), saved to the checked storage path `dest`. The bytes saved;
+  // DSN_ERR_DENIED for a server's 401 or 403; DSN_ERR_CANCELLED when the
+  // reader stopped it (Back, Home): a host lets them, as it does its own
+  // downloads; DSN_ERR_TOO_BIG, DSN_ERR_IO. Nothing is kept on an error.
+  virtual int fetchStart(const char*, uint32_t, const char*) { return -4; }
   virtual int textInputStart(const char*, char*, uint32_t) { return -4; }
   // Poll the single outstanding async op. Returns kPending or a final code; on a
   // two-output op (keygen) sets the secondary length via the op's own state.
   virtual int poll() { return -4; }
+
+#ifdef DESSEN_DESKTOP
+  // dsn_describe, a desktop call: an app's report of what it drew in `rect`
+  // (panel pixels, already cut to the safe area), `len` bounds-checked bytes,
+  // for tests. 0, or DSN_ERR_INVALID for a report the host refuses. Last, and
+  // only in a desktop build (every file of it defines DESSEN_DESKTOP), so a
+  // firmware's Services has no slot for it.
+  virtual int describe(const freeink::ui::Rect&, const uint8_t*, uint32_t) { return 0; }
+#endif
 };
 
 }  // namespace dessen

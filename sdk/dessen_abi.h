@@ -10,8 +10,24 @@
 // of memory is zeroed, so .bss needs no startup code.
 //   u32 magic, u32 mem_size (bytes requested), u32 entry, u32 api_version
 #define DSN_HEADER_SIZE 16
+// Set in api_version when the image uses compressed (RV32C) instructions, as
+// rv32imc builds do (crt0.S and the Rust SDK set it from the target). A VM
+// built with DVM_RVC=0 refuses such an image; one from before RV32C reads the
+// whole word as the version, so it refuses it too.
+#define DSN_IMAGE_RVC 0x80000000u
 
 // Calls: number in a7, arguments in a0..a6, result in a0.
+
+// The exit code of an app that panicked. The SDK's panic handler (C:
+// dsn_panic in dessen.h) writes why to crash_report.txt in the app's own folder
+// (fs_app_dir), makes the desktop call panic (6: the runner keeps the first
+// DSN_PANIC_TEXT_MAX bytes and says them), then exits with it.
+#define DSN_EXIT_PANIC 112
+#define DSN_PANIC_TEXT_MAX 256
+// The exit code of an app the board cannot drive: dsn_require's (C) and
+// app::require's (Rust), and the desktop runner's when a manifest's
+// "requires" asks for what the board lacks.
+#define DSN_EXIT_NEEDS 103
 
 #define DSN_WHITE 0
 #define DSN_BLACK 1
@@ -53,7 +69,10 @@ typedef struct {
   uint16_t min_touch;               // smallest comfortable tap target, in pixels
   uint8_t has_touch, has_buttons;
   uint8_t orientation;              // 0 portrait, 1 landscape cw, 2 inverted, 3 landscape ccw
-  uint8_t reserved;
+  // 1: the board has PSRAM, for an app that adapts to it, or that cannot run
+  // without it and says so at start. Once a spare byte, so a host from before
+  // it answers 0.
+  uint8_t has_psram;
   // Height of the band along the bottom of the drawable area where the host
   // draws button hints (dsn_button_hints), in pixels. 0: this device shows
   // none (a touch board, no keys, or keys not along the bottom as it is
@@ -66,8 +85,8 @@ typedef struct {
 // An empty or missing line means no hint for that action.
 #define DSN_HINT_LABEL_MAX 32  // bytes per label
 
-// dsn_describe(): what an app drew in a rectangle, for tests (the firmware
-// ignores it). One report, lines split by '\n': a kind (a word: a-z 0-9 - _),
+// dsn_describe(): what an app drew in a rectangle, for tests (a desktop call:
+// the firmware has none). One report, lines split by '\n': a kind (a word: a-z 0-9 - _),
 // a label (may be empty or left out), then key=value properties, e.g.
 // "button\nNew Shelf\nstyle=prominent". Printable text only.
 #define DSN_DESCRIBE_MAX 512      // bytes in a whole report
@@ -91,6 +110,9 @@ typedef struct {
 // On PREV/NEXT: the key was Left or Right rather than Up or Down. Apps that
 // read only DSN_EV_TYPE see the same PREV/NEXT either way.
 #define DSN_EV_SIDEWAYS 0x100u
+// On CONFIRM: the key was held past the firmware's long press, the keys' own
+// press-and-hold. Apps that read only DSN_EV_TYPE see a plain CONFIRM.
+#define DSN_EV_HELD 0x200u
 #define DSN_EV_TYPE(e) ((e) & 0xff)
 #define DSN_EV_X(e) (((e) >> 8) & 0xfff)
 #define DSN_EV_Y(e) (((e) >> 20) & 0xfff)
@@ -102,7 +124,9 @@ typedef struct {
 #define DSN_ERR_IO          (-2)  // storage or transport failure
 #define DSN_ERR_TOO_BIG     (-3)  // did not fit the app's buffer (nothing written)
 #define DSN_ERR_UNAVAILABLE (-4)  // host has no such service / board lacks the part
-#define DSN_ERR_DENIED      (-5)  // refused by host policy
+#define DSN_ERR_DENIED      (-5)  // refused by host policy, or by the server (fetch_to_sd: a 401 or 403)
+#define DSN_ERR_CANCELLED   (-6)  // the reader stopped it (fetch_to_sd: Back or Home); nothing was kept
+#define DSN_ERR_FORMAT      (-7)  // data the host cannot read (image_convert: not a JPEG or PNG it decodes)
 
 // hash() / rsa_sign() algorithm
 #define DSN_HASH_SHA1   1
