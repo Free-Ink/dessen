@@ -2,7 +2,7 @@
 
 What changed in dessen, newest first.
 
-## Unreleased
+## 0.2.0
 
 - Rust: `app::has(Need)`, whether the board has a touch panel, keys or
   PSRAM, for an app that adapts rather than refuses (`require` is built on

@@ -8,7 +8,7 @@
 # built with DVM_RVC=1 runs it (a device's, by default, refuses it).
 [package]
 name = "dessen"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
 description = "Rust SDK for dessen apps: syscalls, entry point and heap for the dessen RV32IM/RV32IMC sandbox"
