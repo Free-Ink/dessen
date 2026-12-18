@@ -1,74 +1,84 @@
 # dessen
 
-**Run sandboxed apps inside device firmware without reflashing. They are tiny
-RISC-V binaries loaded from storage. The engine is device-agnostic. The first
-binding runs on e-paper readers.**
+**Apps for your e-paper reader, without reflashing its firmware.**
 
-Dessen lets a [CrossPoint](https://github.com/crosspoint-reader/crosspoint-reader) /
-[FreeInk](https://github.com/Free-Ink/freeink-sdk) e-paper reader run small apps
-without flashing new firmware. An app is a tiny RISC-V binary that the firmware
-runs inside a ~1.3 KB interpreter, sandboxed so it only reaches the device
-through calls the firmware hands it. It never touches the flash or the radio
-directly, but the firmware can offer it the screen, buttons, storage, network,
-crypto and the board sensors as curated, bounds-checked calls. Apps draw through
-the reader's own renderer and fonts, so they look native and run on every board,
-and they launch straight from the SD card alongside the existing plugins. You can
-write them in C, Rust or Zig. An app can be a game or a tool, replace the whole
-home screen, react to firmware events like reaching the end of a book, or build
-reading-stats cards from the device's own session log. The app-facing API is a
-thin, generated projection of the FreeInk SDK, so all of this ships as
-self-contained files instead of firmware forks.
+[![test](https://github.com/Free-Ink/dessen/actions/workflows/test.yml/badge.svg)](https://github.com/Free-Ink/dessen/actions/workflows/test.yml)
 
-> **Status: pre-release / experimental.** The app ABI is still changing freely.
-> Firmware and apps must be built from the same version. Not yet in anyone's
-> hands.
+Write a small app in C, Rust or Zig, copy it to the reader's SD card, and open it from the
+menu. The reader runs it inside its own firmware: sandboxed, drawn with the reader's own
+fonts, on every board, touch or buttons.
 
-## Why
+![Six dessen apps: an OPDS catalog's book and feed, reading statistics, Sudoku, a home launcher and a dice roller](docs/images/apps.png)
 
-A reader's firmware is a single image you flash to the chip. Adding a feature
-means forking and reflashing. Dessen turns "an app" into a file on the SD card:
-write it, drop it in `/plugins/`, launch it from the menu. The firmware stays
-one build; the apps are independent.
+<sub>The OPDS Browser, reading stats, Sudoku, a home launcher and Dice. Every screen is
+drawn by the reader's own renderer and fonts, from the apps' screen tests.</sub>
 
-It is **not** a VM that emulates an ESP32, a browser-script plugin, or a Lua
-engine. It is an interpreter for the RISC-V RV32IM instruction set (and, built
-with `DVM_RVC=1`, the compressed instructions of RV32IMC), with a sandbox, plus a
-set of system calls that map onto the FreeInk SDK. It runs real
-compiled machine code the way a RISC-V chip would, so there is no bytecode of its
-own and no garbage collector.
+## Why dessen
 
-## Demo apps
+- **An app is a file, not a firmware.** Drop it in `/plugins/` and launch it. The firmware
+  stays one build, and the apps ship on their own.
+- **Tiny.** The interpreter is **1.3 KB** of flash, and with its binding to the device,
+  about **9.5 KB**. A firmware that doesn't enable dessen carries none of it.
+- **Safe.** Every memory access is checked: an app can't reach outside its own memory,
+  the flash or the radio. It sees the device only through calls the firmware offers, and
+  every value it passes is checked before it reaches the screen.
+- **Native.** Apps draw through the reader's own renderer and fonts, so they look like
+  the reader and fit its screen, bezel included.
+- **Real code.** An app is compiled RISC-V machine code, run as a chip would run it: no
+  bytecode of its own, no garbage collector, no script engine.
 
-| App | What it shows |
+## What an app can do
+
+| | |
 |---|---|
-| [`hello`](apps/hello.c) | The minimum: draw, refresh, wait for a button |
-| [`dice`](apps/dice.c) | Polyhedral dice roller (d4–d100), touch + buttons, hardware random |
-| [`lightsout`](apps/lightsout.c) | A touch/button grid puzzle with generated solvable levels |
-| [`sudoku`](apps/sudoku.c) | On-device puzzle generation with a unique solution |
-| [`minimal`](apps/minimal.c) / [`home`](apps/home.c) | Home launchers that replace the device home screen, mixing built-in screens and other apps |
-| [`readstats`](apps/readstats.rs) | Reading-stats cards (heatmap, charts) from the session log, written in Rust |
+| **Draw** | Text in the reader's fonts, shapes, bitmaps and pictures. JPEG and PNG are converted by the reader's own cover converter |
+| **Take input** | Taps, long presses, swipes and the reader's keys, as the same events on every board |
+| **Keep files** | Read and write on the card. The SDK gives each app its own settings and a bounded cache |
+| **Go online** | Join Wi-Fi, make HTTP and HTTPS requests with headers, and download files to the card. Back and Home stop a download |
+| **Use crypto** | Hashes, RSA, secure random numbers and a key store |
+| **Be the home screen** | Replace the reader's home with a launcher, open books, show recent reading |
+| **React to the reader** | Firmware events (a book opened or finished, sleep), and reading statistics from the session log |
 
-## Quick start
+## Get started
 
-Needs a RISC-V GCC (PlatformIO's `toolchain-riscv32-esp` works), a C++17 host
-compiler, and a [`freeink-sdk`](https://github.com/Free-Ink/freeink-sdk)
-checkout next to this repo.
+**Write an app.** [dsn](https://github.com/Free-Ink/dessen-cli), the Dessen CLI, makes
+the app, tests its screens, runs it in an emulator and installs it on your reader:
 
 ```sh
-make test                      # build the VM + apps, run the suite
-build/dessen build/dice.bin    # run an app on the desktop (keys c/b/p/n = events)
-make sd                        # stage build/sd/plugins/<app>/ for an SD card
+curl -fsSL https://raw.githubusercontent.com/Free-Ink/dessen-cli/main/install.sh | sh
+mkdir my-app && cd my-app
+dsn new        # an app with screen tests and CI, ready to change
+dsn test       # its screens, drawn as the reader draws them
+dsn run        # in an emulator, on a CrossPoint build with dessen
+dsn install    # onto your reader's card
 ```
 
-To run on a device, copy a staged `build/sd/plugins/<app>/` folder into
-`/plugins/` on the reader's SD card, enable **Settings → Connectivity →
-Plugins**, and open it from **Home → Plugins**. (The firmware must be a
-CrossPoint build with dessen support enabled — see
-[Running on a device](docs/writing-apps.md#getting-it-onto-a-device).)
+`dsn new` writes the app with [XPUI](https://github.com/XPUI-Framework/xpui-framework),
+a declarative UI framework for e-paper:
 
-## Write an app
+```rust
+impl Screen for Tally {
+    type Message = Msg;
 
-Full walkthrough in **[docs/writing-apps.md](docs/writing-apps.md)**. The shape:
+    fn body(&self) -> impl View<Msg> {
+        let reset = Button::new("Reset", Msg::Reset);
+        let add = Button::new("Add One", Msg::Add).style(ButtonStyle::Prominent);
+        NavigationScreen::new(vstack![24;
+            Text::new(join!(self.count)),
+            hstack![16; reset, add],
+        ])
+    }
+
+    fn update(&mut self, message: Msg) {
+        self.count = match message {
+            Msg::Add => self.count + 1,
+            Msg::Reset => 0,
+        };
+    }
+}
+```
+
+Or draw yourself, in plain C:
 
 ```c
 #include "dessen.h"
@@ -78,199 +88,84 @@ int main(void) {
   dsn_clear();
   dsn_text_box(0, h / 2 - 20, w, 40, "Hello", 5, DSN_FONT_TITLE, DSN_ALIGN_CENTER, 1, 0);
   dsn_refresh();
-  return dsn_wait_event();   // sleep until a tap or button, then exit
+  return dsn_wait_event();   // sleep until a tap or a key, then exit
 }
 ```
 
-Apps are event-driven (draw → refresh → `wait_event`), get semantic events
-(`CONFIRM/BACK/PREV/NEXT/TAP`) so one binary works on touch and button boards,
-and draw inside the device's safe area so nothing lands under a bezel.
+The full guide: **[docs/writing-apps.md](docs/writing-apps.md)**.
 
-That is C, but an app is just a RISC-V binary, so Rust and Zig work too. The same
-call wrappers are generated for all three. Run `make rust` or `make zig` to build
-the `hello` example in each, and see [`apps/readstats.rs`](apps/readstats.rs) for
-a full Rust app.
+## Readers
 
-## How it works
+dessen runs on [CrossPoint](https://github.com/crosspoint-reader/crosspoint-reader), the
+open firmware for e-paper readers, built on the [FreeInk SDK](https://github.com/Free-Ink/freeink-sdk).
 
-```
-app.c ──(RISC-V GCC)──▶ app.bin ──┐
-                                  │  loaded from the SD card
-   abi/freeink.api ──(gen_api.py)─┤
-        │                         ▼
-        ├─▶ sdk/*.h   (app side)  ┌─────────────────────────────┐
-        └─▶ dispatch  (host side) │ firmware                    │
-                                  │  ┌────────────┐   ┌────────┐│
-                                  │  │ dessen VM  │──▶│ binding││──▶ FreeInk SDK
-                                  │  │ (RV32IM)   │◀──│ (calls)││    (draw, input, …)
-                                  │  └────────────┘   └────────┘│
-                                  └─────────────────────────────┘
-```
-
-- **The VM** ([`vm/`](vm)) is a portable RV32IM interpreter. It bounds-checks
-  every memory access, so an app can never reach outside its own block. An
-  embedder can also build it with the compressed (C) instructions
-  (`-DDVM_RVC=1`): it then runs rv32imc apps (about a quarter smaller) as well.
-  Without them, the default, it refuses an rv32imc app at load.
-- **The call list** ([`abi/freeink.api`](abi/freeink.api)) is the single source
-  of truth. [`tools/gen_api.py`](tools/gen_api.py) turns it into both the
-  app-side wrappers and the firmware-side dispatch, so exposing a new capability
-  is one line.
-- **The binding** ([`freeink/`](freeink)) maps each call onto FreeInk SDK types,
-  sanitizing every untrusted app value before it reaches the renderer.
-- Apps carry their own logic; the firmware provides the device. The app API is a
-  projection of the SDK, not a reimplementation.
-
-Flash cost on an ESP32-C3, with the firmware's own flags: 1,266 B interpreter
-(1,976 B with `-DDVM_RVC=1`) + 8,268 B binding ≈ **9.5 KB** (`make size`).
-Most of the binding is the capability set (storage, crypto, network, board
-sensors, text input), and drawing is a small fraction of it. The crypto, network
-and storage *work* is not in that number. It reuses firmware code that is already
-there. Zero when the firmware build doesn't enable it.
-
-## RV32IMC or RV32IM: two choices
-
-Both are supported. A firmware picks which VM it ships, and an app picks how it
-is compiled. The image header says which an app is, so a mismatch is refused at
-load with a clear error, never run wrongly.
-
-**The firmware: which VM to compile in.**
-
-| VM | Flash (ESP32-C3, `-Os`) | Runs | How |
+| Reader | Chip | Input | Apps up to |
 |---|---|---|---|
-| Without compressed instructions (default) | 1,266 B | rv32im apps only; refuses an rv32imc one at load (`DVM_LOAD_RVC`) | nothing to set |
-| With (`DVM_RVC=1`) | 1,976 B | rv32imc and rv32im apps | `-DDVM_RVC=1` in the build flags (PlatformIO: `build_flags`) |
+| Xteink X3, X4 | ESP32-C3 | keys | 64 KB |
+| Xteink X4 Pro | ESP32-S3 + PSRAM | touch and keys | more, with PSRAM |
+| BOOX Picco | ESP32-S3 + PSRAM | touch | more, with PSRAM |
+| EEGOREAD A4 | ESP32-S3 + PSRAM | touch | more, with PSRAM |
 
-**The app: which instruction set to compile for.**
+An app says what it needs in its manifest (touch, keys or PSRAM), and a board that can't
+give it says so instead of running it.
 
-| App | Size | Runs on | How |
-|---|---|---|---|
-| rv32im (default) | the full 32-bit encoding | every dessen VM | C: default; Rust: `riscv32im-unknown-none-elf` (dsn's default); Zig: default |
-| rv32imc | 14–28% smaller code than rv32im, about 21% typical across this repository's apps | a VM built with `DVM_RVC=1` | C: `make MARCH=rv32imc`; Rust: `riscv32imc-unknown-none-elf` (`[build] target` in the app's `.cargo/config.toml`); Zig: `zig build -Dcompressed=true` |
+CrossPoint's dessen support is in review:
+[crosspoint-reader#4559](https://github.com/crosspoint-reader/crosspoint-reader/pull/4559).
 
-**Why the default is uncompressed.** The interpreter's flash cost is part of
-every firmware that carries dessen, so the default keeps it inside its 1.3 KB.
-Compressed instructions save app memory instead: an app's code is loaded into
-its 64 KB, where it competes with its heap and stack, and any app over about
-5 KB saves more RAM than the VM's extra 0.7 KB of flash costs. A firmware that
-wants that trade builds with `DVM_RVC=1`, and its apps build as rv32imc. Details:
-[`docs/writing-apps.md`](docs/writing-apps.md#rv32imc-and-rv32im).
+## The family
 
-## Beyond e-paper
+| Project | What it is |
+|---|---|
+| **dessen** (this repository) | The interpreter, the device binding, the C, Rust and Zig SDKs, and sample apps |
+| [Dessen CLI](https://github.com/Free-Ink/dessen-cli) | `dsn`: make, check, test, measure, run and install apps |
+| [XPUI](https://github.com/XPUI-Framework/xpui-framework) | A declarative UI framework for e-paper apps, with its [dessen backend](https://github.com/XPUI-Framework/xpui-backends) |
+| [dessen-apps](https://github.com/Free-Ink/dessen-apps) | Apps built with XPUI, with their screen tests |
 
-The e-paper reader is the first binding. It is not the whole project. Take it
-away and what is left is reusable: a ~1.3 KB sandboxed RISC-V interpreter plus a
-generator that turns one `.api` file into both the app-side wrappers and the
-firmware-side sanitizing dispatch. The VM is portable C with no dependency but
-`memcpy`. Only [`freeink/`](freeink) is device-specific.
+## Documentation
 
-So the same pattern fits any constrained device that wants to run untrusted
-third-party apps without reflashing. A smartwatch running faces and widgets. A
-mechanical keyboard loading macros instead of recompiling firmware. A synth or
-pedal running user patches against an audio buffer. A home-automation hub running
-local rules. A handheld running tiny games. Each new target is its own `.api`
-plus a binding onto its hardware, and the core, the sandbox, and the codegen stay
-the same.
+| | |
+|---|---|
+| [Writing apps](docs/writing-apps.md) | The guide: the app's shape, the API, screen standards, testing, events, boards |
+| [Drawing icons](docs/drawing-icons.md) | E-paper graphics for games and tools: legible, cheap to draw, kind to the panel |
+| [How it works](docs/architecture.md) | The interpreter, the call list, the binding, the flash cost and the code's layout |
+| [RV32IM and RV32IMC](docs/instruction-sets.md) | Which instruction set a firmware and an app pick, and why |
+| [Alternatives we evaluated](docs/alternatives.md) | Lua, QuickJS, WASM and others, measured on the same chip |
+| [Building dessen](docs/building.md) | Building, testing and running dessen itself |
+| [Renderer differences](docs/renderer-differences.md) | Where the desktop draws differently from a reader |
+| [AGENTS.md](AGENTS.md) | For working with an AI assistant: the rules and the recipes |
 
-The tradeoff carries over too. An app is a compiled binary, so you need a
-compiler rather than a text file you edit on the device. A host-side authoring
-tool is what closes that gap.
+## Status
 
-## Alternatives we evaluated
-
-The question was how to run user-supplied "apps" on a reader without reflashing.
-Flash cost was the deciding factor, because CrossPoint's rule is that an unused
-feature must cost nothing, and the firmware image already fills most of its
-slot. The figures below are **engine code size** (`text+data`) compiled for the
-ESP32-C3 at `-Os` and measured directly (see Method), not quoted.
-
-| Approach | App is | Engine flash | Authoring | Why not |
-|---|---|---:|---|---|
-| **dessen** (this repo) | compiled RV32IM `.bin` | **~9.5 KB** (1.3 KB VM + 8.1 KB binding) | needs a compiler (a tool can hide it) | — chosen |
-| Lua 5.4 | `.lua` text file | ~119 KB¹ (141 KB full) | edit on the SD card, no toolchain | 15× the flash, GC on a 380 KB heap |
-| MicroQuickJS | `.js` text file | ~109 KB² | edit on the SD card, same language as plugin.js | 14× the flash, heavier RAM |
-| QuickJS (full) | `.js` text file | ~377 KB | full modern JS | won't fit the headroom |
-| JerryScript | `.js` text file | ~565 KB⁴ | edit on the SD card | largest of the lot; even reduced profiles stay in the hundreds of KB |
-| wasm3 (WASM) | `.wasm` from C/Rust/Zig | ~74 KB | needs a compiler *and* a wasm toolchain | 9× the flash, still needs a compiler |
-| Berry | `.be` text file | ~70 KB core³ (129 KB full) | edit on the SD card | 9×+ the flash |
-| zForth | Forth text file | ~5 KB⁸ | edit on the SD card | smallest engine here, but Forth is hard for most app authors; small enough to run as a dessen app instead |
-| Jim Tcl | `.tcl` text file | ~89 KB core⁵ | edit on the SD card | 11× the flash before useful extensions; allocates from the shared heap with no cap |
-| uLisp | Lisp text file | not measured⁶ | edit on the SD card | 72 KB fixed workspace on the C3; built on the Arduino core, so pin and Wi-Fi calls must be removed to sandbox it |
-| s7 Scheme | `.scm` text file | ~1.13 MB⁷ | edit on the SD card | 140× the flash; a desktop-sized engine |
-| Chain-load whole firmware `.bin`s | a full firmware image | ~0 engine | build a whole firmware per app | reflash per launch; MBs per app; partition/bootloader work; no sandbox |
-| Emulate an ESP32 in the ESP32 | an unmodified firmware `.bin` | n/a | — | infeasible: RAM, closed radio blobs, ~20–50× slowdown |
-| Extend `device.json` (declarative) | a JSON manifest | ~0 | edit on the SD card | can't compute anything (no games, tools, logic) |
-
-Every scripting-engine row would **also** need the same ~14.9 KB capability
-binding on top, plus its own interpreter heap in RAM, where the compiled-bin
-approach needs only the binding. The one thing the scripting engines win is authoring — editing a text
-file straight on the card, no compiler — which is what a host-side
-[authoring tool](docs/writing-apps.md) is meant to close for dessen.
-
-<sup>¹ Lua core+parser+useful stdlibs, dropping io/os/debug/package. ² mquickjs +
-dtoa + libm + cutils (Bellard's own figure is ~100 KB ROM). ³ Berry core without
-the optional `*lib` modules, which are needed for a usable embed. ⁴ JerryScript
-default profile, all 200 core TUs; it is configurable downward but stays large.
-⁵ Jim Tcl `jim.c` + `jim-subcmd.c` + `jim-format.c` + `utf8.c`, with UTF-8,
-math functions and every `jim-*.c` extension (file, aio, regexp, clock) left
-out. ⁶ uLisp is a single Arduino sketch that needs the full Arduino-ESP32 core
-to compile, so it was not measured; the 72 KB is its own C3 default
-(`WORKSPACESIZE` 9216 objects × 8 bytes). ⁷ s7 with the C loader and system
-extras off; compiling it needed stub `utsname`/`rusage` headers and
-`sigsetjmp` mapped to `setjmp`. Its default heap starts at 64,000 cells.
-⁸ zForth with `int32_t` cells, chosen in the port's own `zfconf.h`. Its Linux
-example uses `float` cells, which is 6.1 KB and pulls in the C3's software float
-routines.</sup>
-
-**Method:** each engine's C sources were compiled with
-`riscv32-esp-elf-gcc -march=rv32imc_zicsr_zifencei -mabi=ilp32 -Os
--ffunction-sections -fdata-sections` and summed with `size` (`text+data`). These
-are code size only, before link-time garbage collection, and exclude the C
-library each engine pulls in. dessen's own number is reproduced by `make size`.
-
-## Repo layout
-
-```
-vm/            the RV32IM/RV32IMC interpreter
-sdk/           what an app links: dessen.h, generated headers, crt0.S, app.ld
-abi/freeink.api  the call list (source of truth); gen_api.py generates from it
-freeink/       the host binding onto FreeInk SDK types
-apps/          demo + test apps (.c) and their menu manifests (.json)
-host/          desktop runner + a recording draw target for tests
-tools/         gen_api.py (codegen), sync_check.py (SDK drift report)
-docs/          writing-apps.md, proposed-capabilities.md
-AGENTS.md      guide for building apps / capabilities with an AI assistant
-```
-
-The firmware side (the activity that runs an app, the plugin-menu hook) lives in
-the CrossPoint repo, behind `-DCROSSPOINT_DESSEN_APPS`.
+**Pre-release, version 0.2.0.** The interface between apps and the firmware still
+changes, so build the firmware and the apps from the same dessen version. Feedback and
+apps are very welcome.
 
 ## Why "dessen"
 
 Named after **Jason Dessen**, the physicist at the center of Blake Crouch's
-*Dark Matter*. He builds a chamber — the Box — that holds a person in quantum
+*Dark Matter*. He builds a chamber, the Box, that holds a person in quantum
 superposition: inside it you are every version of yourself at once, in the box
 and not in the box, and nothing is real until a choice collapses it into a
 single world.
 
 A dessen app lives the same way. The `.bin` on the SD card is both an app and
-not an app — inert bytes until the firmware opens the box and runs it. It
+not an app: inert bytes until the firmware opens the box and runs it. It
 executes *inside* the firmware yet was never flashed *into* it; it is present on
 the device yet separable from it; it is, at rest, a superposition of every app
 the reader could become. Launching one is the observation that collapses it: of
 all the versions waiting in `/plugins/`, this is the one the device is, right
 now, until you leave and it returns to being just a file.
 
-And the sandbox is the Box itself — a sealed space where an app runs in its own
+And the sandbox is the Box itself: a sealed space where an app runs in its own
 world, able to see out through narrow windows (the system calls) but never to
 reach out and touch the world that contains it. Whatever happens in there stays
 in there. Close the lid and the device is exactly as it was.
 
-> *"Are you happy with your life?"* — the question that opens the Box. Every app
+> *"Are you happy with your life?"*, the question that opens the Box. Every app
 > is a different answer.
 
 ## Contributing
 
-`make test` must pass. New capabilities are added to `abi/freeink.api` (one
-line) and must sanitize all app input — see [AGENTS.md](AGENTS.md) for the rules
-and recipes. `make sync` reports FreeInk SDK surface not yet exposed.
+Start with [docs/building.md](docs/building.md); `make test` must pass. A new capability
+is one line in [`abi/freeink.api`](abi/freeink.api), and it must check every value an app
+passes: [AGENTS.md](AGENTS.md) has the rules and the recipes.
