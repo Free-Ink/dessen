@@ -17,7 +17,7 @@ RUST_TARGET = riscv32$(subst rv32,,$(MARCH))-unknown-none-elf
 OUT ?= build
 APPFLAGS = -march=$(MARCH) -mabi=ilp32 -Os -ffreestanding -nostdlib -mno-relax \
            -fno-tree-loop-distribute-patterns -Wall -Isdk -T sdk/app.ld -Wl,--no-warn-rwx-segments
-APPS = hello selftest oob bench drawtest lightsout dice sudoku captest nettest imagetest picture asynctest home minimal
+APPS = hello selftest oob bench drawtest lightsout dice sudoku captest nettest imagetest picture asynctest home minimal historytest
 SD_APPS = hello lightsout dice sudoku home minimal picture
 
 # Rust is part of `make test` and `make sd`: the Rust SDK and the hand-linked
@@ -207,7 +207,7 @@ suite: $(if $(WITH_RUST),rust-check) all $(if $(WITH_RUST),rust)
 	  $(DESSEN) $$tmp/app.bin </dev/null 2>&1 | grep -q 'another dessen API version'; rc=$$?; rm -rf $$tmp; \
 	  test $$rc -eq 0 && echo 'image header: PASS'
 	$(if $(filter 1,$(RVC)),build/dessen $(OUT)/hello.bin </dev/null 2>&1 | grep -q 'compressed instructions')
-	build/test_freeink$(VARIANT) $(OUT)/hello.bin $(OUT)/oob.bin $(OUT)/lightsout.bin $(OUT)/dice.bin $(OUT)/sudoku.bin $(OUT)/drawtest.bin $(OUT)/asynctest.bin $(OUT)/home.bin $(OUT)/imagetest.bin
+	build/test_freeink$(VARIANT) $(OUT)/hello.bin $(OUT)/oob.bin $(OUT)/lightsout.bin $(OUT)/dice.bin $(OUT)/sudoku.bin $(OUT)/drawtest.bin $(OUT)/asynctest.bin $(OUT)/home.bin $(OUT)/imagetest.bin $(OUT)/historytest.bin
 	@echo "$(MARCH): PASS"
 
 # Fails early, with the fix, when `test`/`sd` would need Rust that is not here.
