@@ -278,12 +278,23 @@ int svcFs(FreeInkHost& self, char mode, const uint8_t* path, uint32_t pathLen, u
     case 'r': return s->fsRead(pbuf, out, outLen);
     case 'R': return s->fsReadAt(pbuf, offset, out, outLen);
     case 'w': return s->fsWrite(pbuf, out, outLen);
+    case 'A': return s->fsAppend(pbuf, out, outLen);
     case 'l': return s->fsList(pbuf, reinterpret_cast<char*>(out), outLen);
     case 'd': return s->fsDelete(pbuf);
     case 'a': return s->fsAppDir(reinterpret_cast<char*>(out), outLen);
     case 'k': return s->keystore(pbuf, out, outLen, expires);
     default: return DSN_ERR_INVALID;
   }
+}
+
+// fs_rename: both paths by the storage rules. The same path in any case is one
+// file on the card's FAT, and refused as taken.
+int svcFsRename(FreeInkHost& self, const uint8_t* src, uint32_t srcLen, const uint8_t* dest, uint32_t destLen) {
+  Services* s = svc(self);
+  if (!s) return DSN_ERR_UNAVAILABLE;
+  char from[kPathMax + 1], to[kPathMax + 1];
+  if (!guestPath(src, srcLen, from) || !guestPath(dest, destLen, to)) return DSN_ERR_INVALID;
+  return strcasecmp(from, to) ? s->fsRename(from, to) : DSN_ERR_IO;
 }
 
 // image_convert: both paths by the storage rules, and not the same file (the
@@ -561,7 +572,7 @@ uint32_t parseRequest(char* text, uint32_t len) {
   if (!space) return 0;
   const uint32_t methodLen = static_cast<uint32_t>(space - text);
   if (!(methodLen == 3 && (!memcmp(text, "GET", 3) || !memcmp(text, "PUT", 3))) &&
-      !(methodLen == 4 && !memcmp(text, "POST", 4)))
+      !(methodLen == 4 && !memcmp(text, "POST", 4)) && !(methodLen == 6 && !memcmp(text, "DELETE", 6)))
     return 0;
   if (methodLen + 1 == lineEnd) return 0;
   for (uint32_t at = methodLen + 1; at < lineEnd; at++)

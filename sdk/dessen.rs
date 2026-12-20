@@ -36,6 +36,8 @@ pub const DSN_SYS_FS_APP_DIR: usize = 52;
 pub const DSN_SYS_KEYSTORE: usize = 53;
 pub const DSN_SYS_FS_READ_AT: usize = 54;
 pub const DSN_SYS_IMAGE_CONVERT: usize = 55;
+pub const DSN_SYS_FS_APPEND: usize = 58;
+pub const DSN_SYS_FS_RENAME: usize = 59;
 pub const DSN_SYS_NET_REQUEST: usize = 56;
 pub const DSN_SYS_FETCH_TO_SD: usize = 57;
 pub const DSN_SYS_HASH: usize = 64;
@@ -257,6 +259,10 @@ pub fn dsn_keystore(path: &[u8], key: &[u8], expires: u32) -> i32 { unsafe { dsn
 pub fn dsn_fs_read_at(path: &[u8], offset: u32, data: &mut [u8]) -> i32 { unsafe { dsn_call5(DSN_SYS_FS_READ_AT, path.as_ptr() as usize, path.len(), offset as usize, data.as_mut_ptr() as usize, data.len()) } }
 #[inline]
 pub fn dsn_image_convert(src: &[u8], dest: &[u8], height: i32) -> i32 { unsafe { dsn_call5(DSN_SYS_IMAGE_CONVERT, src.as_ptr() as usize, src.len(), dest.as_ptr() as usize, dest.len(), ((height as u32 & 0xffff)) as usize) } }
+#[inline]
+pub fn dsn_fs_append(path: &[u8], data: &[u8]) -> i32 { unsafe { dsn_call4(DSN_SYS_FS_APPEND, path.as_ptr() as usize, path.len(), data.as_ptr() as usize, data.len()) } }
+#[inline]
+pub fn dsn_fs_rename(from: &[u8], to: &[u8]) -> i32 { unsafe { dsn_call4(DSN_SYS_FS_RENAME, from.as_ptr() as usize, from.len(), to.as_ptr() as usize, to.len()) } }
 #[inline]
 pub fn dsn_net_request(head: &[u8], body: &[u8], resp: &mut [u8]) -> i32 { unsafe { dsn_call6(DSN_SYS_NET_REQUEST, head.as_ptr() as usize, head.len(), body.as_ptr() as usize, body.len(), resp.as_mut_ptr() as usize, resp.len()) } }
 #[inline]

@@ -54,6 +54,10 @@ class Services {
   // Up to `cap` bytes starting at `offset`; 0 at or past the end of the file.
   virtual int fsReadAt(const char*, uint32_t, uint8_t*, uint32_t) { return -4; }
   virtual int fsWrite(const char*, const uint8_t*, uint32_t) { return -4; }
+  // Adds to the end of the file, making it when missing.
+  virtual int fsAppend(const char*, const uint8_t*, uint32_t) { return -4; }
+  // Moves a file to a name that is not taken.
+  virtual int fsRename(const char*, const char*) { return -4; }
   virtual int fsList(const char*, char*, uint32_t) { return -4; }
   virtual int fsDelete(const char*) { return -4; }
   virtual int fsAppDir(char*, uint32_t) { return -4; }

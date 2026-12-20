@@ -114,6 +114,12 @@ int main(void) {
   char listing[256];
   int ln = dsn_fs_list("/", 1, listing, sizeof listing);
   CHECK(8, ln > 0);
+  CHECK(49, dsn_fs_append("/captest.bin", 12, payload, 4) == 0);
+  CHECK(50, dsn_fs_read("/captest.bin", 12, back, sizeof back) == (int)sizeof payload + 4 && eq(payload, back + sizeof payload, 4));
+  CHECK(51, dsn_fs_append("/../escape", 10, payload, 4) == DSN_ERR_INVALID);
+  CHECK(52, dsn_fs_rename("/captest.bin", 12, "/Captest.BIN", 12) == DSN_ERR_IO);
+  CHECK(53, dsn_fs_rename("/captest.bin", 12, "/../escape", 10) == DSN_ERR_INVALID);
+  CHECK(54, dsn_fs_rename("/captest.bin", 12, "/captest2.bin", 13) == 0 && dsn_fs_rename("/captest2.bin", 13, "/captest.bin", 12) == 0);
   CHECK(9, dsn_fs_delete("/captest.bin", 12) == 0);
   CHECK(10, dsn_fs_read("/captest.bin", 12, back, sizeof back) == DSN_ERR_IO);
   CHECK(11, dsn_fs_read("/../escape", 10, back, sizeof back) == DSN_ERR_INVALID); // path rules
