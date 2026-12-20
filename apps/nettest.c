@@ -90,7 +90,7 @@ int main(void) {
   static const char book[] = "GET https://example.test/book.bin\n";
   // Requests the binding refuses never reach the network: not a GET, a
   // header the HTTP client sets itself, a line that is not a header, no URL,
-  // a control byte in the URL, a bad dest, a request past 1,024 bytes.
+  // a control byte in the URL, a bad dest, a request past 4,096 bytes.
   static const char post[] = "POST https://example.test/book.bin\n";
   CHECK(13, dsn_fetch_to_sd(post, sizeof post - 1, "/x", 2) == DSN_ERR_INVALID);
   static const char host[] = "GET https://example.test/book.bin\nHost: a";
@@ -100,7 +100,7 @@ int main(void) {
   CHECK(16, dsn_fetch_to_sd("GET ", 4, "/x", 2) == DSN_ERR_INVALID);
   CHECK(17, dsn_fetch_to_sd("GET https://example.test/\x01", 26, "/x", 2) == DSN_ERR_INVALID);
   CHECK(18, dsn_fetch_to_sd(book, sizeof book - 1, "/../x", 5) == DSN_ERR_INVALID);
-  static char longer[1100];
+  static char longer[4100];
   for (int i = 0; i < (int)sizeof longer; i++) longer[i] = i < 4 ? "GET "[i] : 'a';
   CHECK(19, dsn_fetch_to_sd(longer, sizeof longer, "/x", 2) == DSN_ERR_INVALID);
   CHECK(20, dsn_fs_read("/x", 2, back, sizeof back) < 0);

@@ -647,9 +647,9 @@ static void testRequests() {
     assert(fetch(bad) == DSN_ERR_INVALID);
   }
   assert(send(std::string("GET https://a.test/x\0", 21)) == DSN_ERR_INVALID);
-  assert(send("GET https://a.test/" + std::string(1006, 'p')) == DSN_ERR_INVALID);  // 1025 bytes
+  assert(send("GET https://a.test/" + std::string(4078, 'p')) == DSN_ERR_INVALID);  // 4097 bytes
   assert(rec.nets == nets && rec.fetches == 0);
-  assert(send("GET https://a.test/" + std::string(1005, 'p')) == 7 && rec.nets == nets + 1);  // 1024
+  assert(send("GET https://a.test/" + std::string(4077, 'p')) == 7 && rec.nets == nets + 1);  // 4096
 
   // fetch_to_sd: the same layout, a GET only, a checked dest; the host's
   // answer (DSN_ERR_DENIED for a 401 or 403, DSN_ERR_CANCELLED) is the app's.
@@ -658,8 +658,8 @@ static void testRequests() {
   assert((rec.headers == Pairs{{"Authorization", "Basic dTpw"}}));
   for (const char* other : {"POST https://a.test/x", "PUT https://a.test/x", "DELETE https://a.test/x"}) assert(fetch(other) == DSN_ERR_INVALID);
   assert(fetch("GET https://a.test/x", "/../x") == DSN_ERR_INVALID && fetch("GET https://a.test/x", "b") == DSN_ERR_INVALID);
-  assert(fetch("GET https://a.test/" + std::string(1006, 'p')) == DSN_ERR_INVALID && rec.fetches == 1);
-  assert(fetch("GET https://a.test/" + std::string(1005, 'p')) == 7 && rec.fetches == 2);
+  assert(fetch("GET https://a.test/" + std::string(4078, 'p')) == DSN_ERR_INVALID && rec.fetches == 1);
+  assert(fetch("GET https://a.test/" + std::string(4077, 'p')) == 7 && rec.fetches == 2);
   for (const int reply : {DSN_ERR_DENIED, DSN_ERR_CANCELLED, DSN_ERR_IO, 19}) {
     rec.reply = reply;
     assert(fetch("GET https://a.test/x") == reply);

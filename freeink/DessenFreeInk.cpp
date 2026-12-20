@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <memory>
+#include <new>
 
 #include <strings.h>
 
@@ -520,7 +522,9 @@ int FreeInkHost::requestLaunchHome(int dest) {
 
 // ---- HTTP: an app's request text, checked once here for every host ----
 namespace {
-constexpr uint32_t kRequestMax = 1024;  // the longest request text an app can pass
+// The longest request text an app can pass. Long enough for a pre-signed
+// storage URL, which runs past 2,000 bytes.
+constexpr uint32_t kRequestMax = 4096;
 
 bool tokenByte(uint8_t byte) {
   return (byte >= '0' && byte <= '9') || ((byte | 0x20) >= 'a' && (byte | 0x20) <= 'z') ||
@@ -590,28 +594,42 @@ uint32_t parseRequest(char* text, uint32_t len) {
   *write = '\0';
   return static_cast<uint32_t>(write + 1 - text);
 }
+
+// A request laid out in a block of its own, sized to it and gone once the host
+// has its copy: at kRequestMax it has no place on a firmware's stack.
+struct Request {
+  std::unique_ptr<char[]> text;
+  uint32_t len = 0;  // 0: refused
+  int error = DSN_ERR_INVALID;
+
+  Request(const uint8_t* from, uint32_t size) {
+    if (size > kRequestMax) return;
+    text.reset(new (std::nothrow) char[size + 2]);
+    if (!text) { error = DSN_ERR_IO; return; }
+    memcpy(text.get(), from, size);
+    len = parseRequest(text.get(), size);
+  }
+};
 } // namespace
 
 int FreeInkHost::beginNet(const uint8_t* head, uint32_t headLen, const uint8_t* body, uint32_t bodyLen, uint8_t* resp,
                           uint32_t respCap) {
   if (!services_) { vm_.x[10] = u(DSN_ERR_UNAVAILABLE); return 0; }
-  char text[kRequestMax + 2];
-  uint32_t len = 0;
-  if (headLen <= kRequestMax) memcpy(text, head, headLen), len = parseRequest(text, headLen);
-  if (!len) { vm_.x[10] = u(DSN_ERR_INVALID); return 0; }
-  const int code = services_->netStart(text, len, body, bodyLen, resp, respCap);
+  const Request request(head, headLen);
+  if (!request.len) { vm_.x[10] = u(request.error); return 0; }
+  const int code = services_->netStart(request.text.get(), request.len, body, bodyLen, resp, respCap);
   if (code == kPending) return kBusy;
   vm_.x[10] = u(code);
   return 0;
 }
 
-int FreeInkHost::beginFetch(const uint8_t* request, uint32_t requestLen, const uint8_t* dest, uint32_t destLen) {
+int FreeInkHost::beginFetch(const uint8_t* head, uint32_t headLen, const uint8_t* dest, uint32_t destLen) {
   if (!services_) { vm_.x[10] = u(DSN_ERR_UNAVAILABLE); return 0; }
-  char text[kRequestMax + 2], path[kPathMax + 1];
-  uint32_t len = 0;
-  if (requestLen <= kRequestMax) memcpy(text, request, requestLen), len = parseRequest(text, requestLen);
-  if (!len || text[0] != 'G' || !guestPath(dest, destLen, path)) { vm_.x[10] = u(DSN_ERR_INVALID); return 0; }
-  const int code = services_->fetchStart(text, len, path);
+  char path[kPathMax + 1];
+  const Request request(head, headLen);
+  if (!request.len) { vm_.x[10] = u(request.error); return 0; }
+  if (request.text[0] != 'G' || !guestPath(dest, destLen, path)) { vm_.x[10] = u(DSN_ERR_INVALID); return 0; }
+  const int code = services_->fetchStart(request.text.get(), request.len, path);
   if (code == kPending) return kBusy;
   vm_.x[10] = u(code);
   return 0;
