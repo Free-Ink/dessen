@@ -1,17 +1,17 @@
 // dessen VM: a sandboxed RV32IM interpreter, which also runs RV32IMC (the
-// compressed instructions) when built with DVM_RVC=1. The guest sees one flat
+// compressed instructions) unless built with DVM_RVC=0. The guest sees one flat
 // block of memory at address 0 and talks to the host only through ECALL.
 #pragma once
 #include <stdint.h>
 
-// DVM_RVC: 0 (the default) is the smallest VM, RV32IM only: pc must stay
-// 4-aligned, and dvm_load refuses an image whose header says it uses
-// compressed code (DVM_LOAD_RVC), so it never starts. Built with -DDVM_RVC=1
-// (every file that includes this header), it also decodes the 16-bit
-// compressed (C) instructions, so it runs both rv32im and rv32imc images, for
-// about 700 bytes more.
+// DVM_RVC: 1 (the default) also decodes the 16-bit compressed (C)
+// instructions, so the VM runs both rv32im and rv32imc images. Built with
+// -DDVM_RVC=0 (every file that includes this header), it is about 700 bytes
+// smaller and RV32IM only: pc must stay 4-aligned, and dvm_load refuses an
+// image whose header says it uses compressed code (DVM_LOAD_RVC), so it never
+// starts.
 #ifndef DVM_RVC
-#define DVM_RVC 0
+#define DVM_RVC 1
 #endif
 #ifdef __cplusplus
 extern "C" {

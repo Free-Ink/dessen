@@ -14,7 +14,7 @@ description: >-
 # Authoring a dessen app
 
 A dessen app is a freestanding **RV32IM** binary (rv32im by default; RV32IMC
-only on a VM built with `DVM_RVC=1`; no float, ≤64 KB flat memory) that the firmware runs in-process. It draws through
+is smaller, but a VM built with `DVM_RVC=0` refuses it; no float, ≤64 KB flat memory) that the firmware runs in-process. It draws through
 the FreeInk SDK and reaches the device only through system calls. Not flashed,
 not a browser script.
 
@@ -232,8 +232,8 @@ each event carries: `docs/writing-apps.md#reacting-to-firmware-events`.
 Nothing is C-specific — an app is just an RV32IM/RV32IMC image reached through `ecall`.
 `make rust` / `make zig` build `apps/hello.rs` / `apps/hello.zig` against the
 **generated** wrappers `sdk/dessen.rs` / `sdk/dessen.zig` (same crt0.S + app.ld
-as C). Target `im` (the default, which every VM runs) or `imc` (smaller code,
-only on a VM built with `-DDVM_RVC=1`; the default VM refuses it at load);
+as C). Target `im` (the default, which every VM runs) or `imc` (smaller code;
+a VM built with `-DDVM_RVC=0`, and older firmware, refuses it at load);
 `make test` runs both.
 `readstats.rs` is a full Rust example.
 

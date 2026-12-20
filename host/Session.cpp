@@ -32,7 +32,7 @@ std::string refusal(int reason) {
       return "built against another dessen API version: rebuild the app with this SDK";
     case DVM_LOAD_RVC:
       return "built with compressed instructions (rv32imc), which this runtime leaves out "
-             "(it is built without DVM_RVC): build the app for rv32im";
+             "(it is built with DVM_RVC=0): build the app for rv32im";
     default:
       return "not a valid dessen app";
   }

@@ -2,6 +2,13 @@
 
 What changed in dessen, newest first.
 
+## Unreleased
+
+- The VM runs rv32imc apps by default (`DVM_RVC=1`), for about 700 bytes of
+  flash: an app can ship the smaller build without asking its users for a
+  special firmware. `-DDVM_RVC=0` leaves them out as before. Apps still build
+  as rv32im unless asked.
+
 ## 0.2.0
 
 - Rust: `app::has(Need)`, whether the board has a touch panel, keys or

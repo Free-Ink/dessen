@@ -933,20 +933,19 @@ works — the runtime never learns what produced the bytes.
 
 ### RV32IMC and RV32IM
 
-Apps build as **rv32im** by default, which every VM runs: a firmware's VM
-leaves the compressed (`C`) instructions out to save its own flash. **rv32imc**
-makes the code about a quarter smaller, so more of the 64 KB is left for data,
-but only a VM built with `-DDVM_RVC=1` runs it: `make MARCH=rv32imc …`, the
+Apps build as **rv32im** by default, which every VM runs. **rv32imc**
+(the compressed, `C`, instructions) makes the code about a quarter smaller, so
+more of the 64 KB is left for data, but firmware from before the VM ran it by
+default, or built with `-DDVM_RVC=0`, refuses it: `make MARCH=rv32imc …`, the
 Rust target `riscv32imc-unknown-none-elf`, `zig build -Dcompressed=true`.
 `make test` runs the whole suite both ways, rv32imc on a VM with RVC.
 
 The image header says which it is: `crt0.S` (from `__riscv_compressed`) and the
 Rust SDK (from `target_feature = "c"`) set `DSN_IMAGE_RVC` in its
-`api_version` word for an rv32imc build. The VM is built without compressed
-instructions by default (`DVM_RVC=0`, `make size` shows both): it refuses an
-rv32imc app at load (`dvm_load` returns `DVM_LOAD_RVC`), so it never starts.
-An embedder with flash to spare builds it with `-DDVM_RVC=1`, and it runs
-both. Firmware with a VM from before RV32C reads
+`api_version` word for an rv32imc build. The VM runs both by default.
+An embedder short of flash builds it without compressed instructions
+(`-DDVM_RVC=0`, `make size` shows both): it then refuses an rv32imc app at load
+(`dvm_load` returns `DVM_LOAD_RVC`), so it never starts. Firmware with a VM from before RV32C reads
 the flagged word as an unknown API version and refuses the app too: rebuild the
 firmware and the apps together.
 

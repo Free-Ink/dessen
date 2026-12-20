@@ -3,7 +3,7 @@
 //!
 //!   zig build                  every app, as zig-out/bin/<name>_zig.bin
 //!   zig build run -Dapp=hello  one app on the desktop runner (c/b/p/n = events)
-//!   zig build -Dcompressed=true   RV32IMC, for a VM built with DVM_RVC=1
+//!   zig build -Dcompressed=true   RV32IMC, which a VM built with DVM_RVC=0 refuses
 //!
 //! An image is linked exactly like the C apps: sdk/crt0.S for the header and
 //! entry point, sdk/app.ld for the memory layout, RV32IM unless
@@ -20,8 +20,8 @@ const std = @import("std");
 const apps = [_][]const u8{"hello"};
 
 pub fn build(b: *std.Build) void {
-    // The VM decodes RV32IM and, when built with DVM_RVC=1, the compressed (C)
-    // instructions; no floats. crt0.S marks a compressed image's header.
+    // The VM decodes RV32IM and, unless built with DVM_RVC=0, the compressed
+    // (C) instructions; no floats. crt0.S marks a compressed image's header.
     const compressed = b.option(bool, "compressed", "Compressed (C) instructions (default: false)") orelse false;
     const target = b.resolveTargetQuery(.{
         .cpu_arch = .riscv32,

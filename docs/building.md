@@ -21,7 +21,7 @@ SDK and the sample apps. To write an app, you don't need any of it. Install
 
 ```sh
 make test              # generate, build the VM and the C and Rust apps, run the suite
-                       # for rv32im, and for rv32imc on a DVM_RVC=1 VM
+                       # for rv32im on a DVM_RVC=0 VM, and for rv32imc on the default one
 make test RUST=no      # C only, without Rust
 make lint              # rustfmt --check and clippy -D warnings on the Rust (CI runs it)
 make fmt               # cargo fmt the Rust SDK and the Rust apps
@@ -75,7 +75,7 @@ build/dessen build/dice.bin
 
 ```sh
 make sd                          # stages build/sd/plugins/<app>/ for each sample app
-make MARCH=rv32imc sd            # the same, compressed, for a firmware built with DVM_RVC=1
+make MARCH=rv32imc sd            # the same, compressed (a firmware built with DVM_RVC=0 refuses them)
 ```
 
 Copy a staged folder into `/plugins/` on the reader's card, enable

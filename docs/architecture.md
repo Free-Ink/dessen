@@ -21,10 +21,10 @@ app.c ──(RISC-V GCC)──▶ app.bin ──┐
 ```
 
 - **The VM** ([`vm/`](../vm)) is a portable RV32IM interpreter. It bounds-checks
-  every memory access, so an app can never reach outside its own block. An
-  embedder can also build it with the compressed (C) instructions
-  (`-DDVM_RVC=1`): it then runs rv32imc apps (about a quarter smaller) as well.
-  Without them, the default, it refuses an rv32imc app at load.
+  every memory access, so an app can never reach outside its own block. It also
+  decodes the compressed (C) instructions, so it runs rv32imc apps (about a
+  quarter smaller) as well. An embedder can leave them out (`-DDVM_RVC=0`): it
+  then refuses an rv32imc app at load.
 - **The call list** ([`abi/freeink.api`](../abi/freeink.api)) is the single source
   of truth. [`tools/gen_api.py`](../tools/gen_api.py) turns it into both the
   app-side wrappers and the firmware-side dispatch, so exposing a new capability
@@ -34,8 +34,8 @@ app.c ──(RISC-V GCC)──▶ app.bin ──┐
 - Apps carry their own logic; the firmware provides the device. The app API is a
   projection of the SDK, not a reimplementation.
 
-Flash cost on an ESP32-C3, with the firmware's own flags: 1,266 B interpreter
-(1,976 B with `-DDVM_RVC=1`) + 8,268 B binding ≈ **9.5 KB** (`make size`).
+Flash cost on an ESP32-C3, with the firmware's own flags: 1,976 B interpreter
+(1,266 B with `-DDVM_RVC=0`) + 8,268 B binding ≈ **10.2 KB** (`make size`).
 Most of the binding is the capability set (storage, crypto, network, board
 sensors, text input), and drawing is a small fraction of it. The crypto, network
 and storage *work* is not in that number. It reuses firmware code that is already

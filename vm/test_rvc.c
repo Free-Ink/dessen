@@ -1,11 +1,11 @@
-// The RV32C decoder (built with -DDVM_RVC=1): every compressed opcode the VM
+// The RV32C decoder (DVM_RVC=1, the default): every compressed opcode the VM
 // accepts against the 32-bit instruction it stands for (encodings from GNU as:
 // c.* assembled for rv32imc, the expansion for rv32im), every reserved or
 // unsupported encoding trapping, all 65,536 halfwords against the switch the
 // table-driven expander replaced, and fetches at the edges of the block. Then
 // the image header's DSN_IMAGE_RVC bit at load. Built with the VM itself, so it
-// sees the static expander; built again without the flag (build/test_norvc),
-// it checks the default VM instead: no 16-bit instruction runs, a compressed
+// sees the static expander; built again with -DDVM_RVC=0 (build/test_norvc),
+// it checks the VM without it instead: no 16-bit instruction runs, a compressed
 // image is refused, RV32IM runs. Exit 0 = all pass.
 #include "dessen_vm.c"
 

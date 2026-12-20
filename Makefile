@@ -5,9 +5,9 @@ RISCV ?= $(HOME)/.platformio/tools/toolchain-riscv32-esp/bin/riscv32-esp-elf-
 # will fail to link. Add a small runtime to sdk/ when an app first needs one.
 # MARCH is the instruction set the apps are built for: rv32im by default, which
 # every VM runs, or rv32imc (compressed instructions, about a quarter smaller),
-# which only a VM built with DVM_RVC=1 runs. The desktop runner and the host
+# which a VM built with DVM_RVC=0 refuses. The desktop runner and the host
 # test are built for MARCH: with RVC for rv32imc (build/dessen-rvc), without it
-# for rv32im (build/dessen, the VM a device has by default). OUT is where the
+# for rv32im (build/dessen, the VM of a firmware that saves the flash). OUT is where the
 # apps go: `make test` builds and runs them once for each instruction set.
 MARCH ?= rv32im
 RVC = $(if $(filter rv32imc,$(MARCH)),1,0)
@@ -74,22 +74,22 @@ sdk/dessen_calls.h: missing-generated
 endif
 sdk/dessen_sysnums.h freeink/dessen_dispatch.inc: sdk/dessen_calls.h
 
-# The VM as a device has it (DVM_RVC=0, the default) and with the compressed
-# instructions (DVM_RVC=1), for the runner and the host test of each MARCH.
+# The VM without the compressed instructions (DVM_RVC=0) and with them, as a
+# device has it (DVM_RVC=1, the default), for the runner and the host test of each MARCH.
 build/dessen_vm.o build/dessen_vm-rvc.o: build/dessen_vm%.o: vm/dessen_vm.c vm/dessen_vm.h sdk/dessen_abi.h $(GEN)
 	@mkdir -p build
-	cc -O2 -Wall -Wextra -Ivm -Isdk $(if $*,-DDVM_RVC=1) -c vm/dessen_vm.c -o $@
+	cc -O2 -Wall -Wextra -Ivm -Isdk -DDVM_RVC=$(if $*,1,0) -c vm/dessen_vm.c -o $@
 
 # The RV32C expander against GNU as and against the switch it replaced, over
-# every halfword (DVM_RVC=1); then the VM without it (the default), which
+# every halfword (the default VM); then the VM without it (DVM_RVC=0), which
 # must refuse a compressed image and run an RV32IM one.
 build/test_rvc: vm/test_rvc.c vm/dessen_vm.c vm/dessen_vm.h sdk/dessen_abi.h $(GEN)
 	@mkdir -p build
-	cc -O2 -Wall -Wextra -Ivm -Isdk -DDVM_RVC=1 vm/test_rvc.c -o $@
+	cc -O2 -Wall -Wextra -Ivm -Isdk vm/test_rvc.c -o $@
 
 build/test_norvc: vm/test_rvc.c vm/dessen_vm.c vm/dessen_vm.h sdk/dessen_abi.h $(GEN)
 	@mkdir -p build
-	cc -O2 -Wall -Wextra -Ivm -Isdk vm/test_rvc.c -o $@
+	cc -O2 -Wall -Wextra -Ivm -Isdk -DDVM_RVC=0 vm/test_rvc.c -o $@
 
 # image_convert's desktop converter, with stb_image (host/stb_image.h) in it:
 # compiled once, as it is large.
@@ -233,15 +233,15 @@ sync-accept:
 	@echo "pinned $(FREEINK_SDK) @ $$(cat abi/.freeink-sync | cut -c1-10)"
 
 # Flash cost of the interpreter on an ESP32-C3, per crosspoint's size rule: the
-# default VM (RV32IM), the VM with compressed instructions (DVM_RVC=1), the binding.
+# VM without compressed instructions (DVM_RVC=0), the default VM, the binding.
 # C3_FLAGS are the firmware's own (PlatformIO's ESP32-C3 build), so the figures
 # match what the firmware links; plain -Os would allow jump tables and differ.
 C3_FLAGS = -march=rv32imc_zicsr_zifencei -mabi=ilp32 -Os -fno-jump-tables -fno-tree-switch-conversion \
 	-ffunction-sections -fdata-sections -freorder-blocks -fstrict-volatile-bitfields
 size: $(GEN)
 	@mkdir -p build
-	$(RISCV)gcc $(C3_FLAGS) -Ivm -Isdk -c vm/dessen_vm.c -o build/dessen_vm.c3.o
-	$(RISCV)gcc $(C3_FLAGS) -Ivm -Isdk -DDVM_RVC=1 -c vm/dessen_vm.c -o build/dessen_vm_rvc.c3.o
+	$(RISCV)gcc $(C3_FLAGS) -Ivm -Isdk -DDVM_RVC=0 -c vm/dessen_vm.c -o build/dessen_vm.c3.o
+	$(RISCV)gcc $(C3_FLAGS) -Ivm -Isdk -c vm/dessen_vm.c -o build/dessen_vm_rvc.c3.o
 	$(RISCV)g++ -std=gnu++2a $(C3_FLAGS) -fno-exceptions -fno-rtti \
 	    -Ivm -Isdk -Ifreeink -I$(FREEINK_SDK)/libs/ui/FreeInkUI/include -c freeink/DessenFreeInk.cpp -o build/binding.c3.o
 	$(RISCV)size build/dessen_vm.c3.o build/dessen_vm_rvc.c3.o build/binding.c3.o

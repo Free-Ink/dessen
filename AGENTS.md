@@ -66,10 +66,10 @@ the **crosspoint-reader** repo on branch `feat/dessen-apps`, behind
 ## Build & test
 
 ```sh
-make test     # generate, build VM + C and Rust apps, run the suite for rv32im and rv32imc (on a DVM_RVC=1 VM)  ← run this after any change
+make test     # generate, build VM + C and Rust apps, run the suite for rv32im (on a DVM_RVC=0 VM) and rv32imc  ← run this after any change
 make sd       # stage build/sd/plugins/<app>/ (C and Rust apps) for an SD card
 make test RUST=no   # C only, when Rust (riscv32imc/riscv32im targets) is absent
-make MARCH=rv32imc sd  # apps with compressed instructions, for a DVM_RVC=1 VM (default: rv32im)
+make MARCH=rv32imc sd  # apps with compressed instructions, which a DVM_RVC=0 VM refuses (default: rv32im)
 make size     # ESP32-C3 flash cost of the VM (without and with RV32C) and the binding
 make fmt      # cargo fmt the Rust SDK and the hand-written Rust apps (rustfmt.toml)
 make lint     # rustfmt --check and clippy -D warnings on the Rust (CI runs it)
