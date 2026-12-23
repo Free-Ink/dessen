@@ -98,6 +98,10 @@ int main(void) {
   dsn_back_button(8, 8, 0, 40);
   dsn_back_button(w + 10, 0, 40, 40);
   dsn_back_button(-32000, -32000, 32767, 32767);
+  // The download's bar: cut the same way, and cleared by a width of 0.
+  dsn_fetch_progress(20, 100, 200, 8);
+  dsn_fetch_progress(-20, 100, 50, 8);
+  dsn_fetch_progress(20, 100, 0, 8);
   // image_convert: refused before the host sees it (heights 0, 1 and 2,049,
   // a relative path, a "..", the same file), then two the host is handed.
   dsn_image_convert("/a.png", 6, "/a.bmp", 6, 0);

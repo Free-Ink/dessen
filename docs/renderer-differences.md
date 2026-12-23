@@ -46,6 +46,7 @@ than 8,192 px out draws nothing, on both. Only a target that cannot clip
 | **Button hints** (`DESSEN_HINTS`) | four outlined boxes in a 40 px band | the theme's own hints, only in portrait on boards without touch | |
 | **`dsn_image_convert`** | stb_image decodes (`host/Image.cpp`, desktop only), then the device's steps redone: grey, a progressive JPEG cut to an eighth and smoothed up, else box scaling, the Atkinson dither, the same 1-bit BMP | JPEGDEC's IDCT and the PNG reader in `Txt::convertCoverImageToBmp`: edges and the dither's grain differ by a few pixels; sizes, black, white and the error codes match (both pick the decoder by the name, copy a `.bmp`, refuse an interlaced PNG and anything over 2,048 x 3,072) | grey and photo areas |
 | **`dsn_back_button`** | a tap inside the exact rect is `b` (Back) | `HeaderBackTapTarget`: also taps up to 12 px around it; a long press there is not Back on either | taps just outside the rect |
+| **`dsn_fetch_progress`** | filled once, when the download is done; half of it for a `.stall` fixture | filled in steps as the file arrives; empty when the server gives no length | the bar while a download runs |
 
 Identical by construction: black and white rounded fills, light-grey ink
 positions, bitmaps (both use `forEachBitmapPixel`), clipping, inverted text,

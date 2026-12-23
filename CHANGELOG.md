@@ -2,6 +2,15 @@
 
 What changed in dessen, newest first.
 
+## Unreleased
+
+- `dsn_fetch_progress(x, y, w, h)` (30): a bar for the next
+  `dsn_fetch_to_sd`, which parks the app, so it could only say "Loading"
+  until the end. The host fills the rect from the left as the file arrives; the
+  app draws the frame and the words. A host opts in with
+  `Services::fetchProgress`; elsewhere, and on a firmware from before it, the
+  call is an error and nothing changes.
+
 ## 0.2.0
 
 - Rust: `app::has(Need)`, whether the board has a touch panel, keys or

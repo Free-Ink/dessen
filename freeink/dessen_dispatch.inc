@@ -211,6 +211,16 @@ case 29: { // back_button
   a[0] = result;
   break;
 }
+case 30: { // fetch_progress
+  const int32_t x = static_cast<int16_t>(a[0] >> 0); (void)x;
+  const int32_t y = static_cast<int16_t>(a[0] >> 16); (void)y;
+  const int32_t w = static_cast<int16_t>(a[1] >> 0); (void)w;
+  const int32_t h = static_cast<int16_t>(a[1] >> 16); (void)h;
+  uint32_t result = 0;
+  result = self.services() ? self.services()->fetchProgress(clip(x, y, w, h, screen)) : DSN_ERR_UNAVAILABLE;
+  a[0] = result;
+  break;
+}
 case 32: { // time
   uint32_t result = 0;
   result = self.services() ? self.services()->timeNow() : 0;

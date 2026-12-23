@@ -22,6 +22,7 @@ pub const DSN_SYS_SET_CLIP: usize = 26;
 pub const DSN_SYS_BUTTON_HINTS: usize = 27;
 pub const DSN_SYS_DESCRIBE: usize = 28;
 pub const DSN_SYS_BACK_BUTTON: usize = 29;
+pub const DSN_SYS_FETCH_PROGRESS: usize = 30;
 pub const DSN_SYS_TIME: usize = 32;
 pub const DSN_SYS_DEVICE_ID: usize = 33;
 pub const DSN_SYS_CLOCK: usize = 35;
@@ -159,6 +160,7 @@ pub fn set_clip(x: i32, y: i32, w: i32, h: i32) i32 { return call2(DSN_SYS_SET_C
 pub fn button_hints(labels: []const u8) i32 { return call2(DSN_SYS_BUTTON_HINTS, @intFromPtr(labels.ptr), labels.len); }
 pub fn describe(x: i32, y: i32, w: i32, h: i32, report: []const u8) i32 { return call4(DSN_SYS_DESCRIBE, @as(usize, (@as(u32, @bitCast(x)) & 0xffff) | ((@as(u32, @bitCast(y)) & 0xffff) << 16)), @as(usize, (@as(u32, @bitCast(w)) & 0xffff) | ((@as(u32, @bitCast(h)) & 0xffff) << 16)), @intFromPtr(report.ptr), report.len); }
 pub fn back_button(x: i32, y: i32, w: i32, h: i32) i32 { return call2(DSN_SYS_BACK_BUTTON, @as(usize, (@as(u32, @bitCast(x)) & 0xffff) | ((@as(u32, @bitCast(y)) & 0xffff) << 16)), @as(usize, (@as(u32, @bitCast(w)) & 0xffff) | ((@as(u32, @bitCast(h)) & 0xffff) << 16))); }
+pub fn fetch_progress(x: i32, y: i32, w: i32, h: i32) i32 { return call2(DSN_SYS_FETCH_PROGRESS, @as(usize, (@as(u32, @bitCast(x)) & 0xffff) | ((@as(u32, @bitCast(y)) & 0xffff) << 16)), @as(usize, (@as(u32, @bitCast(w)) & 0xffff) | ((@as(u32, @bitCast(h)) & 0xffff) << 16))); }
 pub fn time() u32 { return @as(u32, @bitCast(call0(DSN_SYS_TIME))); }
 pub fn device_id(id: []u8) i32 { return call2(DSN_SYS_DEVICE_ID, @intFromPtr(id.ptr), id.len); }
 pub fn clock(t: []u8) i32 { return call2(DSN_SYS_CLOCK, @intFromPtr(t.ptr), t.len); }

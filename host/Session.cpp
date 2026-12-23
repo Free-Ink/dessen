@@ -49,6 +49,14 @@ Session::Session(const RunConfig& config)
   target_.detail = config.detail;
   services_.input = &input;
   services_.onDescribe = [this](const std::string& line) { target_.add(line); };
+  services_.onProgress = [this](const freeink::ui::Rect& filled) {
+    // The host's own drawing: not under the clip the app has set.
+    const freeink::ui::Rect clip = target_.clipRect();
+    target_.setClipRect({0, 0, screen_.width, screen_.height});
+    target_.fill(filled, freeink::ui::Paint::solid(freeink::ui::Color::Black), 0, freeink::ui::CornersAll);
+    target_.setClipRect(clip);
+    if (!backAfterCancel_) show();  // else held, as the app's frame is
+  };
   services_.fixedNow = config.now;
   if (config.hints) services_.hintHeight = 40;
   services_.fakeCovers = config.covers;
@@ -57,6 +65,11 @@ Session::Session(const RunConfig& config)
 void Session::emit(const std::string& line) {
   if (config_.echo) puts(line.c_str());
   else target_.ops.push_back(line);
+}
+
+void Session::show() {
+  emit("refresh");
+  if (snapshot_) snapshot_->refreshed();
 }
 
 int Session::start() {
@@ -156,8 +169,7 @@ void Session::run() {
         emit("# held");
         holding_ = true;
       } else {
-        emit("refresh");
-        if (snapshot_) snapshot_->refreshed();
+        show();
         holding_ = false;
       }
     }
@@ -165,8 +177,7 @@ void Session::run() {
       // The Back drew nothing to show and the app waits: the frame held for
       // it is shown now. An app the Back ended shows nothing more.
       emit("# unheld");
-      emit("refresh");
-      if (snapshot_) snapshot_->refreshed();
+      show();
       holding_ = false;
     }
     if (state == State::Launch) {

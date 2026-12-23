@@ -71,6 +71,7 @@ class Session {
 
  private:
   void emit(const std::string& line);
+  void show();  // the frame reaches the panel
 
   RunConfig config_;
   std::vector<uint8_t> mem_;

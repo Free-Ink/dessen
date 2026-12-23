@@ -41,6 +41,12 @@ class DesktopServices : public Services {
   bool backTapped(int x, int y) const;
   const freeink::ui::Rect& backButtonRect() const { return back_; }
 
+  // fetch_progress: the next download hands onProgress the part of the bar to
+  // fill: all of it once, since a fixture arrives at once, or the left half
+  // for one that stalls, so a test can see the bar on its way.
+  int fetchProgress(const freeink::ui::Rect& rect) override;
+  std::function<void(const freeink::ui::Rect&)> onProgress;
+
   // core
   uint32_t timeNow() override;
   int clock(uint8_t* out) override;
@@ -143,6 +149,7 @@ class DesktopServices : public Services {
   std::string fsRoot_, appDir_, netRoot_;
   bool stalled_ = false, cancelled_ = false;  // the stalled download, and whether Back stopped it
   freeink::ui::Rect back_{};                  // back_button's rect, panel pixels
+  freeink::ui::Rect bar_{};                   // fetch_progress's, for the next download
 };
 
 }  // namespace dessen
