@@ -183,6 +183,7 @@ surface:
 | `dsn_set_clip(x,y,w,h)` -> 0/error | Limit every later draw to a rectangle, until the next call; a negative width lifts it. Kept between events, never applied to the firmware's own drawing |
 | `dsn_describe(x, y, w, h, report, len)` -> 0/error | Desktop only: says what the app drew in a rectangle, for tests: `"kind\nlabel\nkey=value..."`. The desktop records it and refuses a malformed report with -1; a device has no such call (-1). See [Describing what you drew](#describing-what-you-drew) |
 | `dsn_back_button(x,y,w,h)` -> 0/error | Where your back arrow is: a tap there is Back (`DSN_EV_BACK`), also while a `dsn_fetch_to_sd` keeps the app parked, so it stops the download. Cut to the safe area like a draw; a width of 0, or a rect wholly off the screen, clears it, and so does the app's end. Call it again after each redraw that moves the arrow. `DSN_ERR_UNAVAILABLE` on a host without it. See [Pictures and the back arrow](#pictures-and-the-back-arrow) |
+| `dsn_fetch_progress(x,y,w,h)` -> 0/error | A bar for the next `dsn_fetch_to_sd`: the host fills the rectangle black from the left as the file arrives. Cut to the safe area like a draw; a width of 0 clears it. An error where the host shows none. See [Downloads](#downloads) |
 | `dsn_button_hints(labels, len)` -> 0/error | The host draws its own button hints: back, confirm, previous, next, one per line (empty: none). Nothing where `hint_height` is 0; -1 for over four lines, a control byte, or a label over `DSN_HINT_LABEL_MAX` bytes |
 | `dsn_recent_shelf(first,count,list,len)` -> bytes or error | Recently opened books first, then recently added books. Use a zero-based `first` and a `count` up to `DSN_SHELF_PAGE_MAX`. Each row is `path<TAB>title<TAB>author<TAB>-1<LF>` or a blank line for an unreadable entry. Zero means end of shelf. |
 
@@ -244,7 +245,8 @@ the result — just read the return value.
 
 ### Downloads
 
-**The firmware never draws over your app while a transfer runs.** Neither
+**The firmware never draws over your app while a transfer runs**, but for a
+download's bar where you asked for one (below). Neither
 `dsn_net_request`, `dsn_fetch_to_sd` nor `dsn_wifi_connect` puts up a screen
 of its own: what the person sees is what your app drew, so put up your own
 popup ("Loading", "Connecting") and `dsn_refresh` before you call.
@@ -280,10 +282,28 @@ It returns the bytes saved, or `DSN_ERR_DENIED` when the server answered
 401 or 403 (a login it wants), `DSN_ERR_TOO_BIG`, `DSN_ERR_IO` (no answer,
 another status, or an answer with no body) or `DSN_ERR_INVALID`.
 
+A long download can show how far it is. Your app is parked and cannot draw,
+so `dsn_fetch_progress(x, y, w, h)` tells the host where the bar goes: it
+fills that rectangle black from the left as the file arrives, refreshing the
+panel a few times on the way. Draw the frame around it and the words
+yourself, and only when the call gives 0, since a host without it answers
+with an error:
+
+```c
+if (dsn_fetch_progress(40, 402, 400, 12) == 0) dsn_stroke(38, 400, 404, 16, DSN_BLACK, 1, 0, 0);
+dsn_refresh();
+int rc = dsn_fetch_to_sd(req, sizeof req - 1, "/book.epub", 10);
+```
+
+It is for the next download only, however that ends. The bar stays empty
+when the server does not say how long the file is, so let the words stand
+without it.
+
 On the desktop, a request's fixture (`<host><path>`, see `dsn`'s `net=`) can
 have `.status` beside it (its status, else 200), `.require` (`Name: value`
 lines the request must carry, else it answers 401) and `.stall` (the
-download never ends, until it is cancelled). A stalled download stops the
+download never ends, until it is cancelled). A download there fills its bar
+at once, and a stalled one half of it. A stalled download stops the
 runner on your app's own last frame when the input runs out, and a `b`
 stops it, as Back does on a device.
 

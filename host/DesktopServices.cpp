@@ -653,7 +653,14 @@ int DesktopServices::netStart(const char* request, uint32_t, const uint8_t*, uin
   return give(body.data(), body.size(), resp + 4, cap - 4);
 }
 
+int DesktopServices::fetchProgress(const freeink::ui::Rect& rect) {
+  bar_ = rect;
+  return 0;
+}
+
 int DesktopServices::fetchStart(const char* request, uint32_t, const char* dest) {
+  freeink::ui::Rect bar = bar_;
+  bar_ = {};  // this download's, however it ends
   if (netRoot_.empty() || fsRoot_.empty()) return DSN_ERR_UNAVAILABLE;
   const char* url = request + 4;  // "GET\0URL\0", then the headers
   std::string leaf;
@@ -670,6 +677,8 @@ int DesktopServices::fetchStart(const char* request, uint32_t, const char* dest)
     fclose(stall);
     fclose(input);
     stalled_ = true, cancelled_ = false;
+    bar.width /= 2;
+    if (onProgress && !bar.empty()) onProgress(bar);
     return kPending;  // gone silent: Back stops it (poll), and nothing is kept
   }
   const int result = replaceFile(fsRoot_, dest, [&](FILE* output) {
@@ -688,6 +697,7 @@ int DesktopServices::fetchStart(const char* request, uint32_t, const char* dest)
     return readOk && closeOk && total > 0 ? total : DSN_ERR_IO;
   });
   if (input) fclose(input);
+  if (result > 0 && onProgress && !bar.empty()) onProgress(bar);
   return result;
 }
 

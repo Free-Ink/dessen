@@ -181,13 +181,17 @@ static int fetchFrom(dessen::DesktopServices& service, const char* url, const ch
   return service.fetchStart(request.data(), static_cast<uint32_t>(request.size()), dest);
 }
 
-// What the binding hands the host for back_button and image_convert, after
+// What the binding hands the host for back_button, fetch_progress and image_convert, after
 // its checks: drawtest's calls, recorded.
 struct Recording : dessen::Services {
-  std::vector<Rect> backs;
+  std::vector<Rect> backs, bars;
   std::vector<std::tuple<std::string, std::string, uint32_t>> converts;
   int backButton(const Rect& rect) override {
     backs.push_back(rect);
+    return 0;
+  }
+  int fetchProgress(const Rect& rect) override {
+    bars.push_back(rect);
     return 0;
   }
   int imageConvert(const char* src, const char* dest, uint32_t height) override {
@@ -223,6 +227,10 @@ static void testBackAndConvert(const char* drawtest) {
     assert(same(services.backs[1], Rect{left, top, 30, 30}));
     assert(services.backs[2].empty() && services.backs[3].empty());
     assert(same(services.backs[4], Rect{left, top, wide, static_cast<int16_t>(tall < 767 ? tall : 767)}));
+    assert(services.bars.size() == 3);
+    assert(same(services.bars[0], Rect{static_cast<int16_t>(left + 20), static_cast<int16_t>(top + 100), 200, 8}));
+    assert(same(services.bars[1], Rect{left, static_cast<int16_t>(top + 100), 30, 8}));
+    assert(services.bars[2].empty());
     using Convert = std::tuple<std::string, std::string, uint32_t>;
     assert((services.converts == std::vector<Convert>{{"/a.png", "/a.bmp", 2048}, {"/a.png", "/b.bmp", 2}}));
   }

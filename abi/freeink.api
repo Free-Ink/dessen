@@ -74,6 +74,15 @@
 # area, clears it, and so does the app's end. 0, or DSN_ERR_UNAVAILABLE where
 # the host has no tap-to-Back.
 29 back_button(i16 x, i16 y, i16 w, i16 h) -> i32 : result = self.services() ? self.services()->backButton(clip(x, y, w, h, screen)) : DSN_ERR_UNAVAILABLE;
+# fetch_progress: a bar for the next fetch_to_sd, which parks the app, so the
+# app cannot draw one as it goes. The host fills the rect black from the left
+# as the file arrives and refreshes the panel, as often as it sees fit; it
+# draws nothing else, and nothing at all when the server does not say how long
+# the file is. The next download uses it up, however it ends (a refused
+# request, DSN_ERR_INVALID, is none). The rect is cut to the safe area; one
+# with nothing left there clears it. 0, or DSN_ERR_UNAVAILABLE where the host
+# shows none.
+30 fetch_progress(i16 x, i16 y, i16 w, i16 h) -> i32 : result = self.services() ? self.services()->fetchProgress(clip(x, y, w, h, screen)) : DSN_ERR_UNAVAILABLE;
 
 # ==== Capabilities. Each host statement
 # ==== sanitizes app input, then calls a Services method; async calls return a
@@ -111,7 +120,8 @@
 56 net_request(buf head, buf body, out resp) -> i32 : return self.beginNet(head, head_len, body, body_len, resp, resp_len);
 # fetch_to_sd: a GET, in net_request's request format ("GET <url>" then
 # header lines), saved to `dest`; the bytes saved. It blocks until the
-# download ends: the app shows its own progress before it calls. A server's
+# download ends: the app draws what it says before it calls, and
+# fetch_progress has the host fill a bar meanwhile. A server's
 # 401 or 403 is DSN_ERR_DENIED, and an answer with no body DSN_ERR_IO; the
 # reader stopping it (Back, Home) is DSN_ERR_CANCELLED. None keeps a file.
 # The Back that stops it then reaches the app as DSN_EV_BACK, when it next

@@ -142,5 +142,22 @@ int main(void) {
   CHECK(44, DSN_EV_TYPE(dsn_wait_event()) == DSN_EV_BACK);
   CHECK(45, dsn_back_button(-100, 0, 50, 40) == 0);
   CHECK(46, DSN_EV_TYPE(dsn_wait_event()) == DSN_EV_TAP);
+
+  // The bar: the next download fills it (the desktop: at once), whatever the
+  // app's clip, and only that one; a refused request leaves it for the next,
+  // a failed one uses it up, and a stalled one leaves it half full until Back
+  // stops it. The Makefile looks for each bar's fill in the trace, by its y.
+  CHECK(52, dsn_fetch_progress(10, 100, 200, 8) == 0 && dsn_set_clip(0, 0, 5, 5) == 0);
+  CHECK(53, dsn_fetch_to_sd(post, sizeof post - 1, "/x", 2) == DSN_ERR_INVALID);
+  CHECK(54, dsn_fetch_to_sd(book, sizeof book - 1, "/fetched.bin", 12) == 19);
+  CHECK(55, dsn_set_clip(0, 0, -1, 0) == 0);
+  CHECK(56, dsn_fetch_to_sd(book, sizeof book - 1, "/fetched.bin", 12) == 19);
+  CHECK(57, dsn_fetch_progress(10, 200, 200, 8) == 0);
+  n = dsn_request_get(req, sizeof req, "https://example.test/forbidden.bin");
+  CHECK(58, dsn_request_save(req, n, "/fetched.bin") == DSN_ERR_DENIED);
+  CHECK(59, dsn_fetch_to_sd(book, sizeof book - 1, "/fetched.bin", 12) == 19);
+  CHECK(60, dsn_fetch_progress(10, 300, 200, 8) == 0);
+  CHECK(61, dsn_fetch_to_sd(slow, sizeof slow - 1, "/slow.bin", 9) == DSN_ERR_CANCELLED);
+  CHECK(62, DSN_EV_TYPE(dsn_wait_event()) == DSN_EV_BACK);
   return 0;
 }

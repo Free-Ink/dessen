@@ -181,11 +181,13 @@ suite: $(if $(WITH_RUST),rust-check) all $(if $(WITH_RUST),rust)
 	@# fetch_to_sd and net_request, raw and through dsn_request_*: request heads, a 401 and a 403
 	@# (DSN_ERR_DENIED), downloads gone silent that Back stops (DSN_ERR_CANCELLED), refused requests;
 	@# back_button: a tap on it is Back, for a stalled download too, until it is cleared.
+	@# fetch_progress: a download fills its bar, a stalled one half of it, a failed one none.
 	@# It passes on the trace's [exit 0]: a runner whose input ran out on a parked app ends with 0 too.
 	@nr=$$(mktemp -d); fs=$$(mktemp -d); $(call net_fixtures,$$nr); \
-	  out=$$(printf 'bbt10,10;t39,39;t40,40;t10,10;t5,5;t5,5;' | DESSEN_TRACE=detail DESSEN_NET_ROOT=$$nr DESSEN_FS_ROOT=$$fs $(DESSEN) $(OUT)/nettest.bin); rc=$$?; \
-	  rm -rf $$nr $$fs; echo "$$out" | grep -qx '\[exit 0\]' && echo 'nettest: PASS' \
-	    || { echo "nettest: exit $$rc (the failed check), not [exit 0]"; exit 1; }
+	  out=$$(printf 'bbt10,10;t39,39;t40,40;t10,10;t5,5;t5,5;b' | DESSEN_TRACE=detail DESSEN_NET_ROOT=$$nr DESSEN_FS_ROOT=$$fs $(DESSEN) $(OUT)/nettest.bin); rc=$$?; \
+	  rm -rf $$nr $$fs; echo "$$out" | grep -qx '\[exit 0\]' \
+	    && test "$$(echo "$$out" | grep '^fill 10,' | tr '\n' ' ')" = 'fill 10,100 200x8 c4 fill 10,300 100x8 c4 ' && echo 'nettest: PASS' \
+	    || { echo "nettest: exit $$rc (the failed check), not [exit 0], or a download's bar is wrong"; exit 1; }
 	@# image_convert on apps/imagetest (a JPEG, a PNG, a progressive JPEG; what it refuses) and
 	@# dsn_image_draw, in strips; test_freeink checks the pixels.
 	@fs=$$(mktemp -d); cp apps/imagetest/* $$fs/; \

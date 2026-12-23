@@ -49,6 +49,13 @@ class Services {
   // as Back does, until it is cleared or the app ends. 0, or DSN_ERR_*.
   virtual int backButton(const freeink::ui::Rect&) { return -4; }
 
+  // ---- download bar ----  fetch_progress: where the next fetchStart shows
+  // how far it is, in panel pixels, already cut to the safe area; an empty
+  // rect is none. Fill it black from the left as bytes arrive and refresh, a
+  // few times in all (each is a panel update); nothing without a known length.
+  // Forget it when that download ends, or the app does. 0, or DSN_ERR_*.
+  virtual int fetchProgress(const freeink::ui::Rect&) { return -4; }
+
   // ---- storage (synchronous) ----  return bytes produced, or a DSN_ERR_*
   virtual int fsRead(const char*, uint8_t*, uint32_t) { return -4; }
   // Up to `cap` bytes starting at `offset`; 0 at or past the end of the file.

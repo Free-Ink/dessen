@@ -93,6 +93,7 @@ static inline int dsn_set_clip(int x, int y, int w, int h) { return (int)dsn_cal
 static inline int dsn_button_hints(const void *labels, int labels_len) { return (int)dsn_call2(DSN_SYS_BUTTON_HINTS, (long)labels, labels_len); }
 static inline int dsn_describe(int x, int y, int w, int h, const void *report, int report_len) { return (int)dsn_call4(DSN_SYS_DESCRIBE, (long)(((unsigned)x & 0xffff) | ((unsigned)y & 0xffff) << 16), (long)(((unsigned)w & 0xffff) | ((unsigned)h & 0xffff) << 16), (long)report, report_len); }
 static inline int dsn_back_button(int x, int y, int w, int h) { return (int)dsn_call2(DSN_SYS_BACK_BUTTON, (long)(((unsigned)x & 0xffff) | ((unsigned)y & 0xffff) << 16), (long)(((unsigned)w & 0xffff) | ((unsigned)h & 0xffff) << 16)); }
+static inline int dsn_fetch_progress(int x, int y, int w, int h) { return (int)dsn_call2(DSN_SYS_FETCH_PROGRESS, (long)(((unsigned)x & 0xffff) | ((unsigned)y & 0xffff) << 16), (long)(((unsigned)w & 0xffff) | ((unsigned)h & 0xffff) << 16)); }
 static inline unsigned dsn_time(void) { return (unsigned)dsn_call0(DSN_SYS_TIME); }
 static inline int dsn_device_id(void *id, int id_len) { return (int)dsn_call2(DSN_SYS_DEVICE_ID, (long)id, id_len); }
 static inline int dsn_clock(void *t, int t_len) { return (int)dsn_call2(DSN_SYS_CLOCK, (long)t, t_len); }

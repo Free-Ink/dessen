@@ -172,7 +172,8 @@ Groups an app can use:
 - **Network** (async): `dsn_net_request` and `dsn_fetch_to_sd` (a GET saved to
   a file; Back and Home cancel it) take one request text, `"GET <url>"` then
   `Name: value` header lines. The firmware draws nothing for either: draw your
-  popup first.
+  popup first. `dsn_fetch_progress(x, y, w, h)` before a `dsn_fetch_to_sd` has
+  the host fill a bar there as it goes (draw its frame only when that gives 0).
 - **The app-side layer** (SDK code over the calls, no firmware cost; see
   `docs/writing-apps.md`, *The app-side layer*): C `dsn_request_get/post/
   header/send/save`, `dsn_config_path` / `dsn_cache_path`, a bounded cache
