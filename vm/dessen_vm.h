@@ -44,14 +44,14 @@ int dvm_run(dvm_t *vm, uint32_t budget, dvm_ecall_fn ecall, void *ctx);
 
 // Validate an app image already read into mem[0..len) and prepare `vm` to run
 // it; the rest of the block up to the size the app asked for is zeroed. `mem`
-// must hold mem_cap bytes. Returns DVM_LOAD_OK, or why it refuses the image
-// (one that is invalid or wants more than mem_cap), leaving `vm` and the block
-// past the image as they were.
+// must hold mem_cap bytes and be 4-aligned, as new and malloc give it. Returns
+// DVM_LOAD_OK, or why it refuses the image (one that is invalid or wants more
+// than mem_cap), leaving `vm` and the block past the image as they were.
 int dvm_load(dvm_t *vm, uint8_t *mem, uint32_t len, uint32_t mem_cap);
 
 enum {
   DVM_LOAD_OK = 0,
-  DVM_LOAD_INVALID = -1, // not a dessen image, or its size or entry is out of range
+  DVM_LOAD_INVALID = -1, // not a dessen image, its size or entry out of range, or `mem` not 4-aligned
   DVM_LOAD_VERSION = -2, // built against another DSN_API_VERSION
   DVM_LOAD_RVC = -3,     // uses compressed instructions, and this VM has DVM_RVC=0
 };

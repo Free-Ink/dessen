@@ -18,7 +18,7 @@ drawn by the reader's own renderer and fonts, from the apps' screen tests.</sub>
 - **An app is a file, not a firmware.** Drop it in `/plugins/` and launch it. The firmware
   stays one build, and the apps ship on their own.
 - **Tiny.** The interpreter is **1.3 KB** of flash, and with its binding to the device,
-  about **9.5 KB**. A firmware that doesn't enable dessen carries none of it.
+  about **9.6 KB**. A firmware that doesn't enable dessen carries none of it.
 - **Safe.** Every memory access is checked: an app can't reach outside its own memory,
   the flash or the radio. It sees the device only through calls the firmware offers, and
   every value it passes is checked before it reaches the screen.

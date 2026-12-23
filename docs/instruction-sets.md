@@ -8,8 +8,8 @@ load with a clear error, never run wrongly.
 
 | VM | Flash (ESP32-C3, `-Os`) | Runs | How |
 |---|---|---|---|
-| Without compressed instructions (default) | 1,266 B | rv32im apps only; refuses an rv32imc one at load (`DVM_LOAD_RVC`) | nothing to set |
-| With (`DVM_RVC=1`) | 1,976 B | rv32imc and rv32im apps | `-DDVM_RVC=1` in the build flags (PlatformIO: `build_flags`) |
+| Without compressed instructions (default) | 1,320 B | rv32im apps only; refuses an rv32imc one at load (`DVM_LOAD_RVC`) | nothing to set |
+| With (`DVM_RVC=1`) | 2,060 B | rv32imc and rv32im apps | `-DDVM_RVC=1` in the build flags (PlatformIO: `build_flags`) |
 
 **The app: which instruction set to compile for.**
 

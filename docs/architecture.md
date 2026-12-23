@@ -34,8 +34,8 @@ app.c ──(RISC-V GCC)──▶ app.bin ──┐
 - Apps carry their own logic; the firmware provides the device. The app API is a
   projection of the SDK, not a reimplementation.
 
-Flash cost on an ESP32-C3, with the firmware's own flags: 1,266 B interpreter
-(1,976 B with `-DDVM_RVC=1`) + 8,268 B binding ≈ **9.5 KB** (`make size`).
+Flash cost on an ESP32-C3, with the firmware's own flags: 1,320 B interpreter
+(2,060 B with `-DDVM_RVC=1`) + 8,268 B binding ≈ **9.6 KB** (`make size`).
 Most of the binding is the capability set (storage, crypto, network, board
 sensors, text input), and drawing is a small fraction of it. The crypto, network
 and storage *work* is not in that number. It reuses firmware code that is already

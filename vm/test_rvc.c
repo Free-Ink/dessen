@@ -194,7 +194,7 @@ static void makeImage(uint32_t version) {
 // The header's DSN_IMAGE_RVC bit, and an RV32IM image running alike in both VMs.
 static int loads(void) {
   int n = 0;
-  uint8_t mem[64];
+  _Alignas(4) uint8_t mem[68];
   const int rvcAnswer = DVM_RVC ? DVM_LOAD_OK : DVM_LOAD_RVC;
   makeImage(DSN_API_VERSION | DSN_IMAGE_RVC);
   memcpy(mem, image, sizeof image);
@@ -222,7 +222,36 @@ static int loads(void) {
   const int rc = dvm_run(&vm, 5, noEcall, 0);
   CHECK(rc == DVM_BUDGET && vm.x[10] == 7 && vm.pc == 20 && vm.x[2] == 64, "rv32im run: rc %d a0 %u pc %u", rc,
         vm.x[10], vm.pc);
-  n += 9;
+  memmove(mem + 1, image, sizeof image);
+  CHECK(dvm_load(&vm, mem + 1, sizeof image, 64) == DVM_LOAD_INVALID, "a block that is not 4-aligned");
+  n += 10;
+  // Every load and store at each address modulo 4 gives the bytes there,
+  // sign- or zero-extended, and a store leaves its neighbours alone.
+  static const struct { uint32_t f3, size; int sign; } kSizes[] = {{0, 1, 1}, {1, 2, 1}, {2, 4, 0}, {4, 1, 0}, {5, 2, 0}};
+  for (uint32_t at = 32; at < 36; at++)
+    for (size_t k = 0; k < sizeof kSizes / sizeof *kSizes; k++) {
+      const uint32_t f3 = kSizes[k].f3, size = kSizes[k].size;
+      dvm_t m = vmWith(64);
+      const uint32_t code[2] = {(0x00052583u & ~0x7000u) | f3 << 12,        // l? a1, 0(a0)
+                                (0x00c6a023u & ~0x7000u) | (f3 & 3) << 12}; // s? a2, 0(a3)
+      memcpy(m.mem, code, sizeof code);
+      for (uint32_t i = 24; i < 64; i++) m.mem[i] = (uint8_t)(0x81 + i);
+      m.x[10] = at, m.x[12] = 0x11223344, m.x[13] = at + 16;
+      uint32_t want = 0;
+      for (uint32_t i = 0; i < size; i++) want |= (uint32_t)m.mem[at + i] << 8 * i;
+      if (kSizes[k].sign && want >> (8 * size - 1)) want |= ~0u << 8 * size;
+      const int code2 = dvm_run(&m, 2, noEcall, 0);
+      int kept = 1;
+      for (uint32_t i = 24; i < 64; i++) {
+        const uint32_t in = i - (at + 16);
+        const uint8_t byte = in < size ? (uint8_t)(0x11223344u >> 8 * in) : (uint8_t)(0x81 + i);
+        kept &= m.mem[i] == byte;
+      }
+      CHECK(code2 == DVM_BUDGET && m.x[11] == want && kept, "f3 %u at %u: rc %d, loaded %08x, want %08x, stored right %d", f3, at,
+            code2, m.x[11], want, kept);
+      free(m.mem);
+      n++;
+    }
 #if !DVM_RVC
   { // A 16-bit instruction is no instruction here, and pc must stay 4-aligned.
     dvm_t bare = vmWith(64);

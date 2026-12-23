@@ -4,9 +4,19 @@
 
 #include "../sdk/dessen_abi.h"
 
+// Guest memory at an address that is a multiple of `n`, said so the compiler
+// reads it with one instruction: without it, RISC-V gcc calls memcpy for every
+// fetch, load and store, about half the interpreter's instructions. The block
+// itself is 4-aligned (dvm_load refuses any other).
+#ifdef __GNUC__
+#define DVM_ALIGNED(p, n) __builtin_assume_aligned((p), (n))
+#else
+#define DVM_ALIGNED(p, n) (p)
+#endif
+
 int dvm_load(dvm_t *vm, uint8_t *mem, uint32_t len, uint32_t mem_cap) {
   uint32_t h[4]; // magic, mem_size, entry, api_version (| DSN_IMAGE_RVC)
-  if (len < DSN_HEADER_SIZE || len > mem_cap) return DVM_LOAD_INVALID;
+  if (((uintptr_t)mem & 3) || len < DSN_HEADER_SIZE || len > mem_cap) return DVM_LOAD_INVALID;
   memcpy(h, mem, sizeof h);
   if (h[0] != DSN_MAGIC) return DVM_LOAD_INVALID;
   if ((h[3] & ~DSN_IMAGE_RVC) != DSN_API_VERSION) return DVM_LOAD_VERSION;
@@ -103,7 +113,7 @@ int dvm_run(dvm_t *vm, uint32_t budget, dvm_ecall_fn ecall, void *ctx) {
       in = mem[pc] | mem[pc + 1] << 8;
       if ((in & 3) == 3) FAULT(DVM_FAULT_MEM, pc);
     } else {
-      memcpy(&in, mem + pc, 4);
+      memcpy(&in, DVM_ALIGNED(mem + pc, 2), 4);
     }
     if ((in & 3) != 3) {
       in = rvc(in & 0xffff);
@@ -113,7 +123,7 @@ int dvm_run(dvm_t *vm, uint32_t budget, dvm_ecall_fn ecall, void *ctx) {
     if ((pc & 3) || pc > msz - 4) FAULT(DVM_FAULT_MEM, pc);
     uint32_t in;
     const uint32_t len = 4;
-    memcpy(&in, mem + pc, 4);
+    memcpy(&in, DVM_ALIGNED(mem + pc, 4), 4);
 #endif
     const uint32_t rd = (in >> 7) & 31, f3 = (in >> 12) & 7, rs2 = (in >> 20) & 31, f7 = in >> 25;
     const uint32_t a = x[(in >> 15) & 31], b = x[rs2];
@@ -152,7 +162,9 @@ int dvm_run(dvm_t *vm, uint32_t budget, dvm_ecall_fn ecall, void *ctx) {
         const uint32_t addr = a + immI, size = 1u << (f3 & 3);
         if (f3 == 3 || f3 > 5) FAULT(DVM_FAULT_INSN, pc);
         if (addr > msz - size) FAULT(DVM_FAULT_MEM, addr);
-        memcpy(&v, mem + addr, size);
+        if (size == 1) v = mem[addr];
+        else if (size == 4 && !(addr & 3)) memcpy(&v, DVM_ALIGNED(mem + addr, 4), 4);
+        else memcpy(&v, mem + addr, size); // halfwords, and misaligned words: rare
         if (f3 == 0) v = (uint32_t)(int8_t)v;
         if (f3 == 1) v = (uint32_t)(int16_t)v;
         break;
@@ -161,7 +173,9 @@ int dvm_run(dvm_t *vm, uint32_t budget, dvm_ecall_fn ecall, void *ctx) {
         const uint32_t addr = a + ((SEXT(in, 25) << 5) | rd), size = 1u << f3;
         if (f3 > 2) FAULT(DVM_FAULT_INSN, pc);
         if (addr > msz - size) FAULT(DVM_FAULT_MEM, addr);
-        memcpy(mem + addr, &b, size);
+        if (size == 1) mem[addr] = (uint8_t)b;
+        else if (size == 4 && !(addr & 3)) memcpy(DVM_ALIGNED(mem + addr, 4), &b, 4);
+        else memcpy(mem + addr, &b, size);
         wr = 0;
         break;
       }
