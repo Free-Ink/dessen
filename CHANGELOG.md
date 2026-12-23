@@ -4,6 +4,12 @@ What changed in dessen, newest first.
 
 ## 0.2.0
 
+- The interpreter reads aligned memory directly instead of calling `memcpy`
+  for every fetch, byte and word: on an ESP32-C3 apps' own code takes about a
+  third less time (0.83 to 0.56 us per app instruction in eink-qemu), for
+  54 B more flash. An ESP32-S3 is as fast as before: its compiler already
+  read instructions directly. Apps do not change. `dvm_load` refuses a block
+  that is not 4-aligned; `new` and `malloc` always give an aligned one.
 - Rust: `app::has(Need)`, whether the board has a touch panel, keys or
   PSRAM, for an app that adapts rather than refuses (`require` is built on
   it). Zig: `DeviceInfo` and `device_info()`, `dsn_device_info` as C has it,

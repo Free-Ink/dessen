@@ -8,7 +8,7 @@ ESP32-C3 at `-Os` and measured directly (see Method), not quoted.
 
 | Approach | App is | Engine flash | Authoring | Why not |
 |---|---|---:|---|---|
-| **dessen** (this repo) | compiled RV32IM `.bin` | **~9.5 KB** (1.3 KB VM + 8.1 KB binding) | needs a compiler (a tool can hide it) | — chosen |
+| **dessen** (this repo) | compiled RV32IM `.bin` | **~9.6 KB** (1.3 KB VM + 8.1 KB binding) | needs a compiler (a tool can hide it) | — chosen |
 | Lua 5.4 | `.lua` text file | ~119 KB¹ (141 KB full) | edit on the SD card, no toolchain | 15× the flash, GC on a 380 KB heap |
 | MicroQuickJS | `.js` text file | ~109 KB² | edit on the SD card, same language as plugin.js | 14× the flash, heavier RAM |
 | QuickJS (full) | `.js` text file | ~377 KB | full modern JS | won't fit the headroom |

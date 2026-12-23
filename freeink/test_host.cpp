@@ -28,8 +28,8 @@
 
 using namespace freeink::ui;
 
-static uint8_t mem[64 * 1024];
-static uint8_t mem2[64 * 1024]; // a second app for the async-path test
+alignas(4) static uint8_t mem[64 * 1024];
+alignas(4) static uint8_t mem2[64 * 1024]; // a second app for the async-path test
 
 // A network service that always parks (returns kPending) and completes after a
 // fixed number of poll()s, writing a canned response. Exercises the kBusy path
