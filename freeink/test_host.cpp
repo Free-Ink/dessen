@@ -8,6 +8,8 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <functional>
+#include <new>
 #include <string>
 #include <tuple>
 #include <sys/resource.h>
@@ -666,6 +668,99 @@ static void testRequests() {
   }
 }
 
+// The block the binding lays a request out in, watched: the one it holds, how
+// many it took, its size, and whether the next one fails as on a full heap.
+namespace requestBlock {
+bool watch = false, failNext = false;
+void* held = nullptr;
+int taken = 0;
+size_t size = 0;
+} // namespace requestBlock
+
+void* operator new[](std::size_t n, const std::nothrow_t&) noexcept {
+  if (!requestBlock::watch) return std::malloc(n ? n : 1);
+  if (requestBlock::failNext) { requestBlock::failNext = false; return nullptr; }
+  assert(!requestBlock::held);  // never two at once
+  requestBlock::held = std::malloc(n ? n : 1);
+  requestBlock::taken++, requestBlock::size = n;
+  return requestBlock::held;
+}
+void* operator new[](std::size_t n) {
+  if (void* block = std::malloc(n ? n : 1)) return block;
+  std::abort();
+}
+void operator delete[](void* block) noexcept {
+  if (block && block == requestBlock::held) requestBlock::held = nullptr;
+  std::free(block);
+}
+void operator delete[](void* block, std::size_t) noexcept { operator delete[](block); }
+
+// A request past 1,024 bytes reaches the host whole, from a block sized to it
+// that is gone when the call returns, whether the host answers, refuses or is
+// still working; a block the heap cannot give is DSN_ERR_IO, and nothing is sent.
+static void testLongRequests() {
+  Recorder rec;
+  dessen::FreeInkHost host;
+  host.setServices(&rec);
+  const auto bytes = [](const std::string& part) { return reinterpret_cast<const uint8_t*>(part.data()); };
+  const auto size = [](const std::string& part) { return static_cast<uint32_t>(part.size()); };
+  const auto send = [&](const std::string& text) {
+    uint8_t resp[8];
+    const int stop = host.beginNet(bytes(text), size(text), nullptr, 0, resp, sizeof resp);
+    return stop ? -stop : host.exitCode();  // a parked call as its negative stop code
+  };
+  const auto fetch = [&](const std::string& text) {
+    const std::string dest = "/b";
+    const int stop = host.beginFetch(bytes(text), size(text), bytes(dest), size(dest));
+    return stop ? -stop : host.exitCode();
+  };
+  using Pairs = std::vector<std::pair<std::string, std::string>>;
+  requestBlock::watch = true;
+
+  // A pre-signed storage URL, about 2,300 bytes, with its query intact.
+  std::string signedUrl = "https://bucket.s3.a.test/books/1.epub?X-Amz-Algorithm=AWS4-HMAC-SHA256"
+                          "&X-Amz-Credential=AKIA%2F20261221%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Signature=";
+  while (signedUrl.size() < 2300) signedUrl += "0123456789abcdef";
+  const std::string head = "GET " + signedUrl + "\r\nAuthorization: Bearer t\r\n\r\n";
+  using Call = std::function<int(const std::string&)>;
+  for (const Call& call : {Call(send), Call(fetch)}) {
+    const int taken = requestBlock::taken;
+    assert(call(head) == 7);
+    assert(rec.url == signedUrl && (rec.headers == Pairs{{"Authorization", "Bearer t"}}));
+    assert(requestBlock::taken == taken + 1 && requestBlock::size == head.size() + 2 && !requestBlock::held);
+  }
+
+  // Exactly 4,096 bytes with headers and a blank last line: every header kept.
+  std::string full = "PUT https://a.test/x\r\nA: 1\r\nB: 2\r\n\r\n";
+  full.insert(19, 4096 - full.size(), 'p');
+  assert(full.size() == 4096 && send(full) == 7);
+  assert(rec.method == "PUT" && rec.url.size() == 4096 - 20 && (rec.headers == Pairs{{"A", "1"}, {"B", "2"}}));
+  assert(!requestBlock::held);
+
+  // Past the limit, no block is taken at all; a refused request gives its back.
+  const int nets = rec.nets, fetches = rec.fetches, taken = requestBlock::taken;
+  assert(send(full + "x") == DSN_ERR_INVALID && fetch(std::string(5000, 'G')) == DSN_ERR_INVALID);
+  assert(requestBlock::taken == taken);
+  const std::string refused = "GET https://a.test/" + std::string(3000, 'p') + "\nHost: a.test";
+  assert(send(refused) == DSN_ERR_INVALID && !requestBlock::held && requestBlock::taken == taken + 1);
+  assert(send("") == DSN_ERR_INVALID && fetch("") == DSN_ERR_INVALID && !requestBlock::held);
+  assert(rec.nets == nets && rec.fetches == fetches);
+
+  // The host still working: the app parks, and the block is already gone.
+  rec.reply = dessen::kPending;
+  assert(send(head) < 0 && fetch(head) < 0 && !requestBlock::held);
+  rec.reply = 7;
+
+  // No room for the block: DSN_ERR_IO, nothing sent, and the next call works.
+  for (const Call& call : {Call(send), Call(fetch)}) {
+    requestBlock::failNext = true;
+    assert(call(head) == DSN_ERR_IO && !requestBlock::held);
+    assert(rec.nets == nets + 1 && rec.fetches == fetches + 1);
+  }
+  assert(send(head) == 7 && fetch(head) == 7 && !requestBlock::held);
+  requestBlock::watch = false;
+}
+
 int main(int argc, char** argv) {
   assert(argc == 10);
   DeviceContext screen;
@@ -1008,6 +1103,7 @@ int main(int argc, char** argv) {
   testPkcs12();       // PKCS#12 parse + blob layout
   testDesktopStorage();
   testRequests();
+  testLongRequests();
   testTextInput();
   testHome(argv[8]);
   testShelfFile();
