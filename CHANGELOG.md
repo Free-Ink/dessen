@@ -4,10 +4,8 @@ What changed in dessen, newest first.
 
 ## Unreleased
 
-- `fs_append(path, data)` (58) adds to the end of a file, making it when
-  missing, and `fs_rename(from, to)` (59) moves one to a name not taken: an
-  app can build a file bigger than its memory, then swap it in. `net_request`
-  takes `DELETE`, as services that keep lists (highlights, shelves) ask for.
+- `net_request` takes `DELETE`, as services that keep lists (highlights,
+  shelves) ask for.
 
 ## 0.2.0
 

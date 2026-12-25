@@ -165,8 +165,7 @@ Groups an app can use:
   the app with 112, on a device too; a Rust panic does the same.
 - **Text input:** `dsn_text_input` (the firmware runs its own on-screen keyboard).
 - **Storage** (scoped to the SD card): `dsn_fs_read` / `dsn_fs_read_at`
-  (ranged, for files bigger than app memory) / `dsn_fs_write` / `dsn_fs_append`
-  (to the end of a file) / `dsn_fs_rename` (to a name not taken) / `dsn_fs_list` /
+  (ranged, for files bigger than app memory) / `dsn_fs_write` / `dsn_fs_list` /
   `dsn_fs_delete` / `dsn_fs_app_dir` / `dsn_keystore`; `dsn_image_convert`
   (a JPEG or PNG made a 1-bit BMP by the host's cover converter; blocks;
   `DSN_ERR_FORMAT` for what it cannot read).

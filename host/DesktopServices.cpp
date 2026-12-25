@@ -313,37 +313,6 @@ int DesktopServices::fsWrite(const char* path, const uint8_t* data, uint32_t n) 
   });
 }
 
-int DesktopServices::fsAppend(const char* path, const uint8_t* data, uint32_t n) {
-  if (fsRoot_.empty()) return DSN_ERR_UNAVAILABLE;
-  if (!*path || path[strlen(path) - 1] == '/') return DSN_ERR_IO;
-  std::string leaf;
-  const Fd dir{openParent(fsRoot_, path, leaf)};
-  if (dir.value < 0) return DSN_ERR_IO;
-  const Fd file{openat(dir.value, leaf.c_str(), O_WRONLY | O_APPEND | O_CREAT | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC, 0600)};
-  struct stat st;
-  if (file.value < 0 || fstat(file.value, &st) != 0 || !S_ISREG(st.st_mode)) return DSN_ERR_IO;
-  while (n > 0) {
-    const ssize_t wrote = write(file.value, data, n);
-    if (wrote < 0 && errno == EINTR) continue;
-    if (wrote <= 0) return DSN_ERR_IO;
-    data += wrote;
-    n -= static_cast<uint32_t>(wrote);
-  }
-  return 0;
-}
-
-int DesktopServices::fsRename(const char* from, const char* to) {
-  if (fsRoot_.empty()) return DSN_ERR_UNAVAILABLE;
-  if (from[strlen(from) - 1] == '/' || to[strlen(to) - 1] == '/') return DSN_ERR_IO;
-  std::string source, dest;
-  const Fd sourceDir{openParent(fsRoot_, from, source)}, destDir{openParent(fsRoot_, to, dest)};
-  if (sourceDir.value < 0 || destDir.value < 0) return DSN_ERR_IO;
-  struct stat st;
-  if (fstatat(sourceDir.value, source.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(st.st_mode)) return DSN_ERR_IO;
-  if (fstatat(destDir.value, dest.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0 || errno != ENOENT) return DSN_ERR_IO;
-  return renameat(sourceDir.value, source.c_str(), destDir.value, dest.c_str()) == 0 ? 0 : DSN_ERR_IO;
-}
-
 int DesktopServices::fsList(const char* path, char* out, uint32_t cap) {
   if (fsRoot_.empty()) return DSN_ERR_UNAVAILABLE;
   std::string leaf;

@@ -107,14 +107,6 @@
 # cannot read; nothing is kept at `dest` on an error.
 55 image_convert(buf src, buf dest, u16 height) -> i32 : result = svcImageConvert(self, src, src_len, dest, dest_len, height);
 
-# fs_append: adds to the end of a file (made when missing), for a file too big
-# to build in app memory and write whole. A failed call may leave part of the
-# data, so an app that must not lose a file writes a new one beside it, then
-# swaps them with fs_rename: a file to a name not taken (DSN_ERR_IO if it is).
-# Storage's own numbers are used up, so these are from the group after.
-58 fs_append(buf path, buf data) -> i32  : result = svcFs(self, 'A', path, path_len, (uint8_t*)data, data_len, 0, 0);
-59 fs_rename(buf from, buf to) -> i32   : result = svcFsRename(self, from, from_len, to, to_len);
-
 # --- network (56-63), async ---
 56 net_request(buf head, buf body, out resp) -> i32 : return self.beginNet(head, head_len, body, body_len, resp, resp_len);
 # fetch_to_sd: a GET, in net_request's request format ("GET <url>" then

@@ -224,10 +224,7 @@ behaviour in [`docs/proposed-capabilities.md`](proposed-capabilities.md). By gro
   on-screen keyboard and hands back the text.
 - **Storage** (the SD card; path rules enforced): `dsn_fs_read`,
   `dsn_fs_read_at(path, offset, out, len)` (ranged read — for files bigger than
-  app memory), `dsn_fs_write` (the whole file), `dsn_fs_append`
-  (adds to its end, for a file too big to build in memory), `dsn_fs_rename`
-  (to a name not taken: how a new version takes a file's place), `dsn_fs_list`,
-  `dsn_fs_delete`,
+  app memory), `dsn_fs_write`, `dsn_fs_list`, `dsn_fs_delete`,
   `dsn_fs_app_dir` (your own plugin folder), `dsn_keystore`,
   `dsn_image_convert` (a JPEG or PNG made a 1-bit BMP; see
   [Pictures and the back arrow](#pictures-and-the-back-arrow)).
@@ -254,9 +251,10 @@ popup ("Loading", "Connecting") and `dsn_refresh` before you call.
 
 Both calls take the same request text: `"GET <url>"`, then a
 `"Name: value"` line for each header, lines ended by `\n` or `\r\n`
-(`dsn_net_request` also takes `POST`, `PUT` and `DELETE`, with a body or none). The binding
-checks it once, for both: a known method, a printable URL with no space,
-header names that are tokens, printable values, at most 1,024 bytes; `Host`,
+(`dsn_net_request` also takes `POST`, `PUT` and `DELETE`, with a body or
+none). The binding checks it once, for both: a known method, a printable URL
+with no space, header names that are tokens, printable values, at most 1,024
+bytes; `Host`,
 `Connection`, `Content-Length` and `Transfer-Encoding` are refused, since the
 firmware's HTTP client sets those itself. Anything else is
 `DSN_ERR_INVALID`, and nothing is sent.

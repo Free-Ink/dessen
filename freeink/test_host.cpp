@@ -298,18 +298,6 @@ static void testDesktopStorage() {
   assert(service.fsWrite("/redirect/untouched", original, sizeof original) == DSN_ERR_IO);
   assert(!fs::exists(fixtures / "untouched"));
   assert(fetchFrom(service, "https://example.test/book", "/link") == DSN_ERR_IO);
-  // An append adds, makes a missing file, and follows no link out of the card.
-  assert(service.fsAppend("/log", original, sizeof original) == 0);
-  assert(service.fsAppend("/log", original, 1) == 0);
-  assert(service.fsRead("/log", output, sizeof output) == 4 && output[2] == 3 && output[3] == 1);
-  assert(service.fsAppend("/link", original, 1) == DSN_ERR_IO && service.fsAppend("/redirect/new", original, 1) == DSN_ERR_IO);
-  assert(service.fsAppend("/log/", original, 1) == DSN_ERR_IO && !fs::exists(fixtures / "new"));
-  // A rename takes no name that is in use, and follows no link either.
-  assert(service.fsRename("/log", "/saved") == DSN_ERR_IO && service.fsRename("/log", "/link") == DSN_ERR_IO);
-  assert(service.fsRename("/link", "/new") == DSN_ERR_IO && service.fsRename("/log", "/redirect/new") == DSN_ERR_IO);
-  assert(service.fsRename("/log", "/moved") == 0 && service.fsRead("/moved", output, sizeof output) == 4);
-  assert(service.fsRename("/log", "/again") == DSN_ERR_IO);
-  assert(service.fsDelete("/moved") == 0);
   assert(dessen::DesktopServices("").fsRead("/saved", output, sizeof output) == DSN_ERR_UNAVAILABLE);
 
   struct rlimit oldLimit;
