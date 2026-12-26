@@ -6,6 +6,10 @@ What changed in dessen, newest first.
 
 - `net_request` takes `DELETE`, as services that keep lists (highlights,
   shelves) ask for.
+- A request (`net_request`, `fetch_to_sd`) can be 4,096 bytes long, from
+  1,024: the pre-signed URL a book service hands out for a download runs past
+  2,000. The binding lays it out in a block sized to it, not on the stack.
+  (Rust's `save_to` still writes at most 1,024.)
 
 ## 0.2.0
 
