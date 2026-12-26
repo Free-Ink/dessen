@@ -2,6 +2,11 @@
 
 What changed in dessen, newest first.
 
+## Unreleased
+
+- `net_request` takes `DELETE`, as services that keep lists (highlights,
+  shelves) ask for.
+
 ## 0.2.0
 
 - The interpreter reads aligned memory directly instead of calling `memcpy`

@@ -251,9 +251,10 @@ popup ("Loading", "Connecting") and `dsn_refresh` before you call.
 
 Both calls take the same request text: `"GET <url>"`, then a
 `"Name: value"` line for each header, lines ended by `\n` or `\r\n`
-(`dsn_net_request` also takes `POST` and `PUT`, with a body). The binding
-checks it once, for both: a known method, a printable URL with no space,
-header names that are tokens, printable values, at most 1,024 bytes; `Host`,
+(`dsn_net_request` also takes `POST`, `PUT` and `DELETE`, with a body or
+none). The binding checks it once, for both: a known method, a printable URL
+with no space, header names that are tokens, printable values, at most 1,024
+bytes; `Host`,
 `Connection`, `Content-Length` and `Transfer-Encoding` are refused, since the
 firmware's HTTP client sets those itself. Anything else is
 `DSN_ERR_INVALID`, and nothing is sent.

@@ -561,7 +561,7 @@ uint32_t parseRequest(char* text, uint32_t len) {
   if (!space) return 0;
   const uint32_t methodLen = static_cast<uint32_t>(space - text);
   if (!(methodLen == 3 && (!memcmp(text, "GET", 3) || !memcmp(text, "PUT", 3))) &&
-      !(methodLen == 4 && !memcmp(text, "POST", 4)))
+      !(methodLen == 4 && !memcmp(text, "POST", 4)) && !(methodLen == 6 && !memcmp(text, "DELETE", 6)))
     return 0;
   if (methodLen + 1 == lineEnd) return 0;
   for (uint32_t at = methodLen + 1; at < lineEnd; at++)

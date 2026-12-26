@@ -609,7 +609,7 @@ static void testTextInput() {
 }
 
 // The binding checks a request once, by one set of rules, and hands the host
-// its parts: net_request takes GET, POST or PUT, fetch_to_sd only GET.
+// its parts: net_request takes GET, POST, PUT or DELETE, fetch_to_sd only GET.
 static void testRequests() {
   Recorder rec;
   dessen::FreeInkHost host;
@@ -632,10 +632,11 @@ static void testRequests() {
   assert(send("GET https://a.test/x") == 7 && rec.method == "GET" && rec.url == "https://a.test/x");
   assert(rec.headers.empty());
   assert(send("PUT https://a.test/y\nAccept: */*\n") == 7 && rec.method == "PUT" && (rec.headers == Pairs{{"Accept", "*/*"}}));
+  assert(send("DELETE https://a.test/y/7\nAccept: */*\n") == 7 && rec.method == "DELETE" && rec.url == "https://a.test/y/7" && rec.bodyLen == 0);
   assert(send("GET https://a.test/y\nContent: a\nHos: b\n") == 7);  // only the four whole names are refused
   assert((rec.headers == Pairs{{"Content", "a"}, {"Hos", "b"}}));
   const int nets = rec.nets;
-  for (const char* bad : {"DELETE https://a.test/x", "GET", "GET ", "get https://a.test/x", "GET https://a.test/ x",
+  for (const char* bad : {"PATCH https://a.test/x", "DELETES https://a.test/x", "delete https://a.test/x", "DELETE", "GET", "GET ", "get https://a.test/x", "GET https://a.test/ x",
                           "GET https://a.test/\x7f", "GET https://a.test/x\nHost: a.test",
                           "GET https://a.test/x\nhOsT: a",
                           "GET https://a.test/x\nConnection: close", "GET https://a.test/x\nContent-Length: 3",
@@ -655,7 +656,7 @@ static void testRequests() {
   assert(fetch("GET https://a.test/book\r\nAuthorization: Basic dTpw\r\n", "/books/b.epub") == 7);
   assert(rec.fetches == 1 && rec.method == "GET" && rec.url == "https://a.test/book" && rec.dest == "/books/b.epub");
   assert((rec.headers == Pairs{{"Authorization", "Basic dTpw"}}));
-  for (const char* other : {"POST https://a.test/x", "PUT https://a.test/x"}) assert(fetch(other) == DSN_ERR_INVALID);
+  for (const char* other : {"POST https://a.test/x", "PUT https://a.test/x", "DELETE https://a.test/x"}) assert(fetch(other) == DSN_ERR_INVALID);
   assert(fetch("GET https://a.test/x", "/../x") == DSN_ERR_INVALID && fetch("GET https://a.test/x", "b") == DSN_ERR_INVALID);
   assert(fetch("GET https://a.test/" + std::string(1006, 'p')) == DSN_ERR_INVALID && rec.fetches == 1);
   assert(fetch("GET https://a.test/" + std::string(1005, 'p')) == 7 && rec.fetches == 2);
