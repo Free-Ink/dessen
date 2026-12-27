@@ -4,6 +4,8 @@ What changed in dessen, newest first.
 
 ## Unreleased
 
+- The desktop runner and the screen tests give an app up to 4 MB on a board with
+  PSRAM, as a device does, from 1 MB. Without PSRAM it stays 1 MB.
 - Text in the firmware's built-in reading font at any size: a call's font may
   be a number of points, `DSN_FONT_PT_MIN` (8) to `DSN_FONT_PT_MAX` (22), in
   `text_box`, `measure_text` and `line_height`. A firmware binds it with

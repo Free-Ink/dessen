@@ -41,7 +41,8 @@ std::string refusal(int reason) {
 }  // namespace
 
 Session::Session(const RunConfig& config)
-    : input(config.echo ? stdin : nullptr), config_(config), mem_(1u << 20, 0),
+    : input(config.echo ? stdin : nullptr), config_(config),
+      mem_(config.psram ? 4u << 20 : 1u << 20, 0),  // a PSRAM board gives an app up to 4 MB
       services_(config.fsRoot, "/app", config.netRoot) {
   screen_.width = config.width, screen_.height = config.height;
   screen_.hasTouch = config.hasTouch, screen_.hasButtons = config.hasButtons;
