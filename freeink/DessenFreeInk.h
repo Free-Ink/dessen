@@ -64,6 +64,10 @@ class FreeInkHost {
   // answer. None until set.
   void setPsram(bool has) { psram_ = has; }
 
+  // The target's font for DSN_FONT_READER (the user's configured reader body
+  // font). Defaults to DSN_FONT_BODY when unset.
+  void setReaderFont(freeink::ui::FontId font) { readerFont_ = font; }
+
   // The target's font for text an app asks for in points (DSN_FONT_PT_MIN to
   // DSN_FONT_PT_MAX). It is used before the next call, so a host may bind one
   // slot again each time. Without it such text takes the nearest menu font.
@@ -131,6 +135,7 @@ class FreeInkHost {
   bool refresh_ = false;
   uint32_t (*random_)() = nullptr;
   uint32_t fallbackSeed_ = 0x9e3779b9u;
+  freeink::ui::FontId readerFont_ = DSN_FONT_BODY;
   freeink::ui::FontId (*pointFont_)(void*, uint8_t) = nullptr;
   void* pointFontContext_ = nullptr;
   Services* services_ = nullptr;

@@ -91,13 +91,23 @@ struct TraceTarget final : freeink::ui::DrawTarget {
     if (also) also->triangle(a, b, c, p);
     add("triangle " + pt(a) + " " + pt(b) + " " + pt(c) + (detail ? " " + ink(p) : ""));
   }
+  template <typename T>
+  static auto isStyleItalic(const T& s, int) -> decltype(s.italic, bool{}) {
+    return s.italic;
+  }
+  template <typename T>
+  static bool isStyleItalic(const T&, long) {
+    return false;
+  }
+
   void text(Rect r, const char* text, freeink::ui::TextStyle s) override {
     if (also) also->text(r, text, s);
     if (!detail) return add("text " + n(r.x) + "," + n(r.y) + " " + text);
     static const char* const align[] = {"left", "center", "right"};
     const unsigned a = static_cast<unsigned>(s.align);
     add("text " + at(r) + " f" + n(s.font) + " " + (a < 3 ? align[a] : "?") + " c" + n(static_cast<int>(s.color)) +
-        " m" + n(s.maxLines) + (s.bold ? " bold" : "") + (s.inverted ? " inv" : "") +
+        " m" + n(s.maxLines) + (s.bold ? " bold" : "") + (isStyleItalic(s, 0) ? " italic" : "") +
+        (s.inverted ? " inv" : "") +
         (s.rotation != freeink::ui::Rotation::None ? " rot" + n(static_cast<int>(s.rotation)) : "") +
         (also ? " ink " + at(inkOf(r, text, s)) : "") + " | " + text);
   }

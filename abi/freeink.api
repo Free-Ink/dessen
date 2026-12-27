@@ -48,7 +48,7 @@
 19 stroke(i16 x, i16 y, i16 w, i16 h, u8 color, u8 width, u8 radius, u8 corners) : if (const Rect r = shape(self, x, y, w, h, screen); !r.empty()) target.stroke(r, paint(color), width ? width : 1, radius, corners & CornersAll);
 20 line(i16 x0, i16 y0, i16 x1, i16 y1, u8 width, u8 color) : drawLine(self, target, screen, x0, y0, x1, y1, width, color);
 21 triangle(i16 ax, i16 ay, i16 bx, i16 by, i16 cx, i16 cy, u8 color) : drawTriangle(self, target, screen, {ax, ay, bx, by, cx, cy}, color);
-# font: DSN_FONT_SMALL/BODY/TITLE, or a size in points (DSN_FONT_PT_MIN to _MAX)
+# font: DSN_FONT_SMALL/BODY/TITLE/READER, or a size in points (DSN_FONT_PT_MIN to _MAX)
 # of the built-in reading font. Anything else is the small font.
 22 text_box(i16 x, i16 y, i16 w, i16 h, str s, u8 font, u8 align, u8 max_lines, u8 flags) -> i32 : result = drawText(target, screen, x, y, w, h, s, textStyle(self, font, align, max_lines, flags));
 23 measure_text(str s, u8 font, u8 flags) -> u32 : { const TextStyle st = textStyle(self, font, 0, 1, flags); const Size m = target.measureText(st.font, s, st); result = static_cast<uint32_t>(static_cast<uint16_t>(m.width)) << 16 | static_cast<uint16_t>(m.height); }

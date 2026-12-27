@@ -39,6 +39,10 @@
 #define DSN_FONT_SMALL 0
 #define DSN_FONT_BODY 1
 #define DSN_FONT_TITLE 2
+// The user's configured reader body font (falls back to DSN_FONT_BODY when
+// unbound). Always measure its height and width via dsn_line_height() and
+// dsn_measure_text().
+#define DSN_FONT_READER 3
 // A font may also be a size in points, from DSN_FONT_PT_MIN to DSN_FONT_PT_MAX:
 // the firmware's built-in reading font at that size, whatever menu font is set.
 #define DSN_FONT_PT_MIN 8
@@ -52,6 +56,7 @@
 #define DSN_TEXT_INVERTED 2
 #define DSN_TEXT_ROT_CW90 4   // draw text rotated 90 CW (vertical, e.g. a book spine)
 #define DSN_TEXT_ROT_CCW90 8  // rotated 90 CCW (vertical, reads bottom-to-top)
+#define DSN_TEXT_ITALIC 16    // italic style (combinable with DSN_TEXT_BOLD)
 
 #define DSN_CORNERS_ALL 15
 
