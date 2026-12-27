@@ -184,6 +184,7 @@ surface:
 | `dsn_describe(x, y, w, h, report, len)` -> 0/error | Desktop only: says what the app drew in a rectangle, for tests: `"kind\nlabel\nkey=value..."`. The desktop records it and refuses a malformed report with -1; a device has no such call (-1). See [Describing what you drew](#describing-what-you-drew) |
 | `dsn_back_button(x,y,w,h)` -> 0/error | Where your back arrow is: a tap there is Back (`DSN_EV_BACK`), also while a `dsn_fetch_to_sd` keeps the app parked, so it stops the download. Cut to the safe area like a draw; a width of 0, or a rect wholly off the screen, clears it, and so does the app's end. Call it again after each redraw that moves the arrow. `DSN_ERR_UNAVAILABLE` on a host without it. See [Pictures and the back arrow](#pictures-and-the-back-arrow) |
 | `dsn_button_hints(labels, len)` -> 0/error | The host draws its own button hints: back, confirm, previous, next, one per line (empty: none). Nothing where `hint_height` is 0; -1 for over four lines, a control byte, or a label over `DSN_HINT_LABEL_MAX` bytes |
+| `dsn_launch_context(data,len)` -> bytes or error | Optional host-defined bytes for this launch, with no trailing NUL. A complete read consumes them. Zero means absent or already read. On `DSN_ERR_TOO_BIG` nothing is written and you can retry. A host without this service returns `DSN_ERR_UNAVAILABLE`. |
 | `dsn_recent_shelf(first,count,list,len)` -> bytes or error | Recently opened books first, then recently added books. Use a zero-based `first` and a `count` up to `DSN_SHELF_PAGE_MAX`. Each row is `path<TAB>title<TAB>author<TAB>-1<LF>` or a blank line for an unreadable entry. Zero means end of shelf. |
 
 Advance `first` by the number of lines you received, including blank lines.
@@ -241,7 +242,7 @@ behaviour in [`docs/proposed-capabilities.md`](proposed-capabilities.md). By gro
   byte), `dsn_backlight` / `dsn_backlight_get`, `dsn_haptic`, `dsn_accel`.
 - **Launcher / home:** `dsn_open_book`, `dsn_open_app`, `dsn_open_settings`,
   `dsn_open_browser`, `dsn_open_home(DSN_HOME_*)`, `dsn_recents`,
-  `dsn_recent_shelf`, `dsn_book_progress`, `dsn_book_cover`, `dsn_wifi_connect`.
+  `dsn_launch_context`, `dsn_recent_shelf`, `dsn_book_progress`, `dsn_book_cover`, `dsn_wifi_connect`.
 
 Text input, network, and key generation are **async**, but they look synchronous
 to your app: the firmware parks the VM while the work runs and resumes you with

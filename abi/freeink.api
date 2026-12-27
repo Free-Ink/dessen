@@ -136,7 +136,7 @@
 83 haptic(u16 ms, u8 intensity) -> i32         : result = self.services() ? self.services()->haptic((int)ms, (int)intensity) : DSN_ERR_UNAVAILABLE;
 84 accel(out xyz) -> i32                       : result = svcAccel(self, xyz, xyz_len);
 
-# --- launcher / home (96-103). The open_* calls hand off to a firmware screen
+# --- launcher / home (96-106). The open_* calls hand off to a firmware screen
 # --- and end the app (State::Launch), so a home app uses them like dsn_exit. ---
 96 open_book(buf path) -> i32      : return self.requestLaunch(1, path, path_len);
 97 open_settings() -> i32          : return self.requestLaunch(2, 0, 0);
@@ -148,3 +148,4 @@
 101 open_home(u8 dest) -> i32   : return self.requestLaunchHome((int)dest);
 103 wifi_connect() -> i32 : return self.beginWifi();
 105 book_cover(buf path, u16 height, out pixels) -> i32 : result = svcBookCover(self, path, path_len, height, pixels, pixels_len);
+106 launch_context(out data) -> i32 : result = self.services() ? self.services()->launchContext(data, data_len) : DSN_ERR_UNAVAILABLE;

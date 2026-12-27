@@ -67,7 +67,10 @@ class Services {
   // write). Nothing is kept at `dest` on an error.
   virtual int imageConvert(const char*, const char*, uint32_t) { return -4; }
 
-  // ---- launcher / home ----  for an app set as the device's home screen
+  // ---- launcher / home ----
+  // Opaque bytes for this launch. Return the byte count and consume on success,
+  // 0 if absent or consumed, DSN_ERR_TOO_BIG without writing or consuming on a short buffer.
+  virtual int launchContext(uint8_t*, uint32_t) { return -4; }
   // Recent books, newline-separated records of "path\ttitle\tauthor\tpercent".
   virtual int recents(char*, uint32_t) { return -4; }
   // A window of up to DSN_SHELF_PAGE_MAX rows, recently opened first, then
