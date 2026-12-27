@@ -4,6 +4,11 @@ What changed in dessen, newest first.
 
 ## Unreleased
 
+- Text in the firmware's built-in reading font at any size: a call's font may
+  be a number of points, `DSN_FONT_PT_MIN` (8) to `DSN_FONT_PT_MAX` (22), in
+  `text_box`, `measure_text` and `line_height`. A firmware binds it with
+  `FreeInkHost::setPointFont`; without that, and on the desktop, it is the
+  nearest of the three menu fonts.
 - `net_request` takes `DELETE`, as services that keep lists (highlights,
   shelves) ask for.
 - A request (`net_request`, `fetch_to_sd`) can be 4,096 bytes long, from

@@ -45,6 +45,11 @@ int main(void) {
   CHECK(4, dsn_text_box(0, h + 50, 0, 0, "off screen", 10, 0, 0, 1, 0) == -1);
   CHECK(5, dsn_text_box(0, 0, 0, 0, (const char *)0x7fffffff, 4, 0, 0, 1, 0) == -1); // bad pointer
 
+  // The built-in font by size in points.
+  int big = dsn_line_height(DSN_FONT_PT_MAX);
+  CHECK(35, big > 0 && (int)(dsn_measure_text("abcd", 4, DSN_FONT_PT_MAX, 0) & 0xffff) == big);
+  CHECK(36, dsn_text_box(0, 200, w, big, "22 points", 9, DSN_FONT_PT_MAX, DSN_ALIGN_LEFT, 1, 0) == 0);
+
   CHECK(6, dsn_bitmap(200, 10, 8, 8, smiley, sizeof smiley, 8, 8, DSN_BITMAP_MASK, DSN_BITMAP_CENTER, DSN_BLACK, 0) == 0);
   CHECK(7, dsn_bitmap(200, 10, 8, 8, smiley, 4, 8, 8, DSN_BITMAP_MASK, 0, DSN_BLACK, 0) == -1);      // buffer too short
   CHECK(8, dsn_bitmap(w - 4, 10, 8, 8, smiley, 8, 8, 8, DSN_BITMAP_MASK, 0, DSN_BLACK, 0) == 0);     // partly off screen: clipped

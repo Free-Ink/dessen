@@ -58,6 +58,7 @@ and everything the binding sanitises.
 | **Small font** (`DSN_FONT_SMALL`) | Noto Sans 13 px, line 18 | Ubuntu 10, line 24 |
 | **Body font** | Noto Sans 24 px, line 34 | Ubuntu 12, line 29 |
 | **Title font** | DejaVu Sans 36 px, line 43 | Ubuntu 12, line 29 (the body font) |
+| **A size in points** (8 to 22) | the nearest of the three: small below 12, body below 18, else title | the built-in font at that size |
 | **Bold** | ignored, drawing and measuring | Ubuntu Bold, wider |
 | **Characters** | ASCII only; others an outlined box, U+2026 three dots | wide script coverage, fallback font from the SD card |
 | **Kerning, ligatures, fractional advances** | none | yes |
