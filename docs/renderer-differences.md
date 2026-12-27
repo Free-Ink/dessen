@@ -58,8 +58,10 @@ and everything the binding sanitises.
 | **Small font** (`DSN_FONT_SMALL`) | Noto Sans 13 px, line 18 | Ubuntu 10, line 24 |
 | **Body font** | Noto Sans 24 px, line 34 | Ubuntu 12, line 29 |
 | **Title font** | DejaVu Sans 36 px, line 43 | Ubuntu 12, line 29 (the body font) |
+| **Reader font** (`DSN_FONT_READER`) | the body font | the user's configured reader font (body font if unbound) |
 | **A size in points** (8 to 22) | the nearest of the three: small below 12, body below 18, else title | the built-in font at that size |
 | **Bold** | ignored, drawing and measuring | Ubuntu Bold, wider |
+| **Italic** (`DSN_TEXT_ITALIC`) | ignored, drawing and measuring | italic style when supported by the bound font |
 | **Characters** | ASCII only; others an outlined box, U+2026 three dots | wide script coverage, fallback font from the SD card |
 | **Kerning, ligatures, fractional advances** | none | yes |
 | **`dsn_measure_text`** | sum of advances | ink box: no trailing space or last side bearing, so centred and right-aligned text shifts a few px |

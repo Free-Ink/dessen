@@ -195,12 +195,14 @@ Colors: `DSN_WHITE / DSN_BLACK / DSN_LIGHT_GRAY / DSN_DARK_GRAY`, and for
 `dsn_fill` only `DSN_SCRIM`: light-gray ink over what is already there, for
 dimming behind a dialog. Whether the background shows through depends on the
 firmware's renderer; on one that cannot, it looks like `DSN_LIGHT_GRAY`.
-Fonts: `DSN_FONT_SMALL / _BODY / _TITLE`, the menu fonts, or a number from
+Fonts: `DSN_FONT_SMALL / _BODY / _TITLE`, the menu fonts; `DSN_FONT_READER` (3),
+the user's configured reader body font (falling back to `DSN_FONT_BODY` when
+unbound, or `DSN_FONT_SMALL` on older firmware); or a number from
 `DSN_FONT_PT_MIN` (8) to `DSN_FONT_PT_MAX` (22): the firmware's built-in reading
 font at that many points, even when the reader has chosen another menu font. So
 `dsn_text_box(x, y, w, dsn_line_height(20), s, len, 20, DSN_ALIGN_LEFT, 1, 0)`
-draws at 20 pt. Firmware from before this draws a size as `DSN_FONT_SMALL`; size
-the box with `dsn_line_height` of the same number and it fits either way. Text flags: `DSN_TEXT_BOLD / _INVERTED`.
+draws at 20 pt. Always size boxes with `dsn_line_height` of the same font value
+so layouts hold across firmware versions. Text flags: `DSN_TEXT_BOLD / _ITALIC / _INVERTED / _ROT_CW90 / _ROT_CCW90`.
 
 Every draw runs under a clip of the safe area (and your `dsn_set_clip`), so the
 renderer cuts a shape where it crosses the edge, from the whole shape. A rect

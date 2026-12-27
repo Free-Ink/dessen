@@ -90,10 +90,14 @@ static void testDescribe(dessen::DesktopServices& svc) {
   assert(says(std::string("text\0x", 6)) == DSN_ERR_INVALID);          // a NUL inside
 }
 
-// An app's font: a menu font, a size in points, or anything else (small).
+// An app's font: a menu font, the reader font, a size in points, or anything else (small).
 static void testFonts() {
   dessen::FreeInkHost host;
   assert(host.fontFor(DSN_FONT_SMALL) == 0 && host.fontFor(DSN_FONT_BODY) == 1 && host.fontFor(DSN_FONT_TITLE) == 2);
+  // Unbound reader font falls back to BODY; setReaderFont() binds a target slot.
+  assert(host.fontFor(DSN_FONT_READER) == DSN_FONT_BODY);
+  host.setReaderFont(8);
+  assert(host.fontFor(DSN_FONT_READER) == 8);
   // No font by size: the nearest menu font.
   assert(host.fontFor(8) == DSN_FONT_SMALL && host.fontFor(12) == DSN_FONT_BODY && host.fontFor(22) == DSN_FONT_TITLE);
   int asked = 0;
@@ -103,8 +107,9 @@ static void testFonts() {
   }, &asked);
   for (uint32_t pt = DSN_FONT_PT_MIN; pt <= DSN_FONT_PT_MAX; ++pt) assert(host.fontFor(pt) == 100 + pt);
   assert(asked == DSN_FONT_PT_MAX - DSN_FONT_PT_MIN + 1);
-  for (const uint32_t bad : {3u, 7u, 23u, 255u, 0xffffffffu}) assert(host.fontFor(bad) == DSN_FONT_SMALL);
-  assert(host.fontFor(DSN_FONT_TITLE) == 2 && asked == DSN_FONT_PT_MAX - DSN_FONT_PT_MIN + 1);
+  for (const uint32_t bad : {4u, 7u, 23u, 255u, 0xffffffffu}) assert(host.fontFor(bad) == DSN_FONT_SMALL);
+  assert(host.fontFor(DSN_FONT_TITLE) == 2 && host.fontFor(DSN_FONT_READER) == 8 &&
+         asked == DSN_FONT_PT_MAX - DSN_FONT_PT_MIN + 1);
 }
 
 static void testAsync(const char* appPath) {
@@ -932,6 +937,34 @@ int main(int argc, char** argv) {
   assert(host.state() == dessen::State::Exited && host.exitCode() == 0);
   assert(shows("fill 10,10 50x30 c4 r6") && shows("stroke -20,-20 60x60 w3") && shows("triangle 100,10"));
   assert(shows("text 0,100 wrapped and centred") && shows("bitmap 200,10 8x8 src 8x8") && target.lines == 1);
+  // Check that DSN_FONT_READER reaches the target via setReaderFont (with italic
+  // when FreeInkUI supports it) and that an invalid font id falls back to SMALL (0).
+  {
+    host.setReaderFont(8);
+    assert(host.load(mem, readApp(argv[6]), sizeof mem));
+    target.ops.clear();
+    target.detail = true;
+    while (host.step(target, screen, none) == dessen::State::Running) {}
+    target.detail = false;
+    host.setReaderFont(DSN_FONT_BODY);
+    assert(host.state() == dessen::State::Exited && host.exitCode() == 0);
+    // When FreeInkUI carries TextStyle::italic, TraceTarget records "bold italic";
+    // against an older SDK pin without italic it records "bold".
+    auto hasItalicField = [](auto* p) -> decltype(p->italic, std::true_type{}) { return {}; };
+    auto checkItalic = [&](auto probe) {
+      if constexpr (std::is_invocable_v<decltype(hasItalicField), decltype(probe)>) {
+        assert(shows(" f8 left c4 m1 bold italic | reader italic"));
+      } else {
+        assert(shows(" f8 left c4 m1 bold | reader italic"));
+      }
+    };
+    checkItalic(static_cast<freeink::ui::TextStyle*>(nullptr));
+    assert(shows(" f0 left c4 m1 | fallback"));
+    // Restore the short trace for the clip assertions below.
+    assert(host.load(mem, readApp(argv[6]), sizeof mem));
+    target.ops.clear();
+    while (host.step(target, screen, none) == dessen::State::Running) {}
+  }
   // set_clip: clipped to the safe area, the scrim dithers, a negative width
   // lifts the clip back to the safe area, an off-screen one is empty, and the
   // firmware's clip is back once the app stops.

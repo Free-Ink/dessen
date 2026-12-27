@@ -189,12 +189,20 @@ void drawTriangle(FreeInkHost& self, DrawTarget& target, View screen, const int3
   if (place(self, screen, p, xy, 3)) target.triangle(p[0], p[1], p[2], paint(color));
 }
 
+template <typename T>
+auto setStyleItalic(T& st, bool italic, int) -> decltype(st.italic = italic, void()) {
+  st.italic = italic;
+}
+template <typename T>
+void setStyleItalic(T&, bool, long) {}
+
 TextStyle textStyle(const FreeInkHost& self, uint32_t font, uint32_t align, uint32_t maxLines, uint32_t flags) {
   TextStyle st;
   st.font = self.fontFor(font);
   st.align = align == DSN_ALIGN_CENTER ? TextAlign::Center : align == DSN_ALIGN_RIGHT ? TextAlign::Right : TextAlign::Left;
   st.maxLines = static_cast<uint8_t>(maxLines < 1 ? 1 : maxLines > 16 ? 16 : maxLines);
   st.bold = flags & DSN_TEXT_BOLD;
+  setStyleItalic(st, (flags & DSN_TEXT_ITALIC) != 0, 0);
   st.inverted = flags & DSN_TEXT_INVERTED;
   st.rotation = flags & DSN_TEXT_ROT_CW90 ? Rotation::CW90 : flags & DSN_TEXT_ROT_CCW90 ? Rotation::CCW90 : Rotation::None;
   return st;
@@ -375,6 +383,7 @@ uint32_t FreeInkHost::nextRandom() {
 
 FontId FreeInkHost::fontFor(uint32_t font) const {
   if (font <= DSN_FONT_TITLE) return static_cast<FontId>(font);
+  if (font == DSN_FONT_READER) return readerFont_;
   if (font < DSN_FONT_PT_MIN || font > DSN_FONT_PT_MAX) return DSN_FONT_SMALL;
   if (pointFont_) return pointFont_(pointFontContext_, static_cast<uint8_t>(font));
   return font < 12 ? DSN_FONT_SMALL : font < 18 ? DSN_FONT_BODY : DSN_FONT_TITLE;

@@ -50,6 +50,15 @@ int main(void) {
   CHECK(35, big > 0 && (int)(dsn_measure_text("abcd", 4, DSN_FONT_PT_MAX, 0) & 0xffff) == big);
   CHECK(36, dsn_text_box(0, 200, w, big, "22 points", 9, DSN_FONT_PT_MAX, DSN_ALIGN_LEFT, 1, 0) == 0);
 
+  // Reader font slot + italic flag, and unknown-font fallback to SMALL.
+  int rlh = dsn_line_height(DSN_FONT_READER);
+  unsigned rm = dsn_measure_text("reader", 6, DSN_FONT_READER, DSN_TEXT_ITALIC);
+  CHECK(37, rlh > 0 && (int)(rm & 0xffff) == rlh && (rm >> 16) > 0);
+  CHECK(38, dsn_text_box(0, 250, w, rlh, "reader italic", 13, DSN_FONT_READER, DSN_ALIGN_LEFT, 1,
+                         DSN_TEXT_BOLD | DSN_TEXT_ITALIC) == 0);
+  CHECK(39, dsn_line_height(255) == dsn_line_height(DSN_FONT_SMALL));
+  CHECK(40, dsn_text_box(0, 280, w, lh, "fallback", 8, 255, DSN_ALIGN_LEFT, 1, 0) == 0);
+
   CHECK(6, dsn_bitmap(200, 10, 8, 8, smiley, sizeof smiley, 8, 8, DSN_BITMAP_MASK, DSN_BITMAP_CENTER, DSN_BLACK, 0) == 0);
   CHECK(7, dsn_bitmap(200, 10, 8, 8, smiley, 4, 8, 8, DSN_BITMAP_MASK, 0, DSN_BLACK, 0) == -1);      // buffer too short
   CHECK(8, dsn_bitmap(w - 4, 10, 8, 8, smiley, 8, 8, 8, DSN_BITMAP_MASK, 0, DSN_BLACK, 0) == 0);     // partly off screen: clipped
