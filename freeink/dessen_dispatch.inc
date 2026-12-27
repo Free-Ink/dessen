@@ -131,7 +131,7 @@ case 22: { // text_box
   const uint32_t max_lines = static_cast<uint8_t>(a[4] >> 16); (void)max_lines;
   const uint32_t flags = static_cast<uint8_t>(a[4] >> 24); (void)flags;
   uint32_t result = 0;
-  result = drawText(target, screen, x, y, w, h, s, textStyle(font, align, max_lines, flags));
+  result = drawText(target, screen, x, y, w, h, s, textStyle(self, font, align, max_lines, flags));
   a[0] = result;
   break;
 }
@@ -140,14 +140,14 @@ case 23: { // measure_text
   const uint32_t font = static_cast<uint8_t>(a[2] >> 0); (void)font;
   const uint32_t flags = static_cast<uint8_t>(a[2] >> 8); (void)flags;
   uint32_t result = 0;
-  { const TextStyle st = textStyle(font, 0, 1, flags); const Size m = target.measureText(st.font, s, st); result = static_cast<uint32_t>(static_cast<uint16_t>(m.width)) << 16 | static_cast<uint16_t>(m.height); }
+  { const TextStyle st = textStyle(self, font, 0, 1, flags); const Size m = target.measureText(st.font, s, st); result = static_cast<uint32_t>(static_cast<uint16_t>(m.width)) << 16 | static_cast<uint16_t>(m.height); }
   a[0] = result;
   break;
 }
 case 24: { // line_height
   const uint32_t font = static_cast<uint8_t>(a[0] >> 0); (void)font;
   uint32_t result = 0;
-  result = static_cast<uint32_t>(target.lineHeight(textStyle(font, 0, 1, 0).font));
+  result = static_cast<uint32_t>(target.lineHeight(textStyle(self, font, 0, 1, 0).font));
   a[0] = result;
   break;
 }

@@ -90,6 +90,23 @@ static void testDescribe(dessen::DesktopServices& svc) {
   assert(says(std::string("text\0x", 6)) == DSN_ERR_INVALID);          // a NUL inside
 }
 
+// An app's font: a menu font, a size in points, or anything else (small).
+static void testFonts() {
+  dessen::FreeInkHost host;
+  assert(host.fontFor(DSN_FONT_SMALL) == 0 && host.fontFor(DSN_FONT_BODY) == 1 && host.fontFor(DSN_FONT_TITLE) == 2);
+  // No font by size: the nearest menu font.
+  assert(host.fontFor(8) == DSN_FONT_SMALL && host.fontFor(12) == DSN_FONT_BODY && host.fontFor(22) == DSN_FONT_TITLE);
+  int asked = 0;
+  host.setPointFont([](void* context, uint8_t points) -> FontId {
+    ++*static_cast<int*>(context);
+    return static_cast<FontId>(100 + points);
+  }, &asked);
+  for (uint32_t pt = DSN_FONT_PT_MIN; pt <= DSN_FONT_PT_MAX; ++pt) assert(host.fontFor(pt) == 100 + pt);
+  assert(asked == DSN_FONT_PT_MAX - DSN_FONT_PT_MIN + 1);
+  for (const uint32_t bad : {3u, 7u, 23u, 255u, 0xffffffffu}) assert(host.fontFor(bad) == DSN_FONT_SMALL);
+  assert(host.fontFor(DSN_FONT_TITLE) == 2 && asked == DSN_FONT_PT_MAX - DSN_FONT_PT_MIN + 1);
+}
+
 static void testAsync(const char* appPath) {
   FILE* f = fopen(appPath, "rb");
   assert(f && "asynctest.bin missing");
@@ -1100,6 +1117,7 @@ int main(int argc, char** argv) {
   testAsync(argv[7]); // kBusy parking/poll path
   testBackAndConvert(argv[6]);
   testImageDraw(argv[9]);
+  testFonts();
   testPkcs12();       // PKCS#12 parse + blob layout
   testDesktopStorage();
   testRequests();

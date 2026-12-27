@@ -64,6 +64,15 @@ class FreeInkHost {
   // answer. None until set.
   void setPsram(bool has) { psram_ = has; }
 
+  // The target's font for text an app asks for in points (DSN_FONT_PT_MIN to
+  // DSN_FONT_PT_MAX). It is used before the next call, so a host may bind one
+  // slot again each time. Without it such text takes the nearest menu font.
+  void setPointFont(freeink::ui::FontId (*font)(void* context, uint8_t points), void* context) {
+    pointFont_ = font;
+    pointFontContext_ = context;
+  }
+  freeink::ui::FontId fontFor(uint32_t font) const; // an app's font value, checked
+
   // Install the capability services (storage, crypto, net, clock, board, text
   // input). Without them every capability call returns DSN_ERR_UNAVAILABLE.
   // The caller owns the pointer and must outlive the host.
@@ -122,6 +131,8 @@ class FreeInkHost {
   bool refresh_ = false;
   uint32_t (*random_)() = nullptr;
   uint32_t fallbackSeed_ = 0x9e3779b9u;
+  freeink::ui::FontId (*pointFont_)(void*, uint8_t) = nullptr;
+  void* pointFontContext_ = nullptr;
   Services* services_ = nullptr;
   Launch launch_ = Launch::None;
   char launchPath_[DSN_BOOK_PATH_MAX + 1] = {0};

@@ -39,6 +39,10 @@
 #define DSN_FONT_SMALL 0
 #define DSN_FONT_BODY 1
 #define DSN_FONT_TITLE 2
+// A font may also be a size in points, from DSN_FONT_PT_MIN to DSN_FONT_PT_MAX:
+// the firmware's built-in reading font at that size, whatever menu font is set.
+#define DSN_FONT_PT_MIN 8
+#define DSN_FONT_PT_MAX 22
 
 #define DSN_ALIGN_LEFT 0
 #define DSN_ALIGN_CENTER 1

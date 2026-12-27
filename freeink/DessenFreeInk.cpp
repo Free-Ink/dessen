@@ -189,9 +189,9 @@ void drawTriangle(FreeInkHost& self, DrawTarget& target, View screen, const int3
   if (place(self, screen, p, xy, 3)) target.triangle(p[0], p[1], p[2], paint(color));
 }
 
-TextStyle textStyle(uint32_t font, uint32_t align, uint32_t maxLines, uint32_t flags) {
+TextStyle textStyle(const FreeInkHost& self, uint32_t font, uint32_t align, uint32_t maxLines, uint32_t flags) {
   TextStyle st;
-  st.font = static_cast<FontId>(font <= DSN_FONT_TITLE ? font : DSN_FONT_SMALL);
+  st.font = self.fontFor(font);
   st.align = align == DSN_ALIGN_CENTER ? TextAlign::Center : align == DSN_ALIGN_RIGHT ? TextAlign::Right : TextAlign::Left;
   st.maxLines = static_cast<uint8_t>(maxLines < 1 ? 1 : maxLines > 16 ? 16 : maxLines);
   st.bold = flags & DSN_TEXT_BOLD;
@@ -371,6 +371,13 @@ uint32_t FreeInkHost::nextRandom() {
   uint32_t s = fallbackSeed_; // xorshift32
   s ^= s << 13, s ^= s >> 17, s ^= s << 5;
   return fallbackSeed_ = s;
+}
+
+FontId FreeInkHost::fontFor(uint32_t font) const {
+  if (font <= DSN_FONT_TITLE) return static_cast<FontId>(font);
+  if (font < DSN_FONT_PT_MIN || font > DSN_FONT_PT_MAX) return DSN_FONT_SMALL;
+  if (pointFont_) return pointFont_(pointFontContext_, static_cast<uint8_t>(font));
+  return font < 12 ? DSN_FONT_SMALL : font < 18 ? DSN_FONT_BODY : DSN_FONT_TITLE;
 }
 
 bool FreeInkHost::load(uint8_t* mem, uint32_t len, uint32_t memCap) {
