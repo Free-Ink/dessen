@@ -4,6 +4,9 @@ What changed in dessen, newest first.
 
 ## Unreleased
 
+- Apps can read an optional launch context from their host with
+  `dsn_launch_context`. A successful read consumes the context. The host and
+  app agree on its format.
 - The desktop runner and the screen tests give an app up to 4 MB on a board with
   PSRAM, as a device does, from 1 MB. Without PSRAM it stays 1 MB.
 - Text in the firmware's built-in reading font at any size: a call's font may

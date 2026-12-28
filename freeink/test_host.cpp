@@ -1,5 +1,5 @@
 // Host check for the FreeInk binding: runs real app binaries against a
-// recording DrawTarget. Usage: test_host hello oob lightsout dice sudoku drawtest asynctest home imagetest (.bin)
+// recording DrawTarget. Usage: test_host hello oob lightsout dice sudoku drawtest asynctest home imagetest launchtest (.bin)
 #include <algorithm>
 #include <cassert>
 #include <cctype>
@@ -779,7 +779,7 @@ static void testLongRequests() {
 }
 
 int main(int argc, char** argv) {
-  assert(argc == 10);
+  assert(argc == 11);
   DeviceContext screen;
   screen.width = 480, screen.height = 800;
   TraceTarget target;
@@ -1114,6 +1114,32 @@ int main(int argc, char** argv) {
   mem[0] ^= 0xff;
   assert(!host.load(mem, 16, sizeof mem));
 
+  // The guest retries with an exact fit, including an embedded zero.
+  {
+    struct Launch : dessen::Services {
+      bool pending = true;
+      int launchContext(uint8_t* out, uint32_t cap) override {
+        if (!pending) return 0;
+        if (cap < 2) return DSN_ERR_TOO_BIG;
+        out[0] = 0;
+        out[1] = 42;
+        pending = false;
+        return 2;
+      }
+    } launch;
+    dessen::Services bare;
+    const auto run = [&](dessen::Services* services, int expected) {
+      host.setServices(services);
+      assert(host.load(mem, readApp(argv[10]), sizeof mem));
+      while (host.step(target, screen, none) == dessen::State::Running) {}
+      assert(host.state() == dessen::State::Exited && host.exitCode() == expected);
+    };
+    run(nullptr, DSN_ERR_UNAVAILABLE);
+    run(&bare, DSN_ERR_UNAVAILABLE);
+    run(&launch, 5);
+    run(&launch, 0);
+    host.setServices(nullptr);
+  }
   testAsync(argv[7]); // kBusy parking/poll path
   testBackAndConvert(argv[6]);
   testImageDraw(argv[9]);
